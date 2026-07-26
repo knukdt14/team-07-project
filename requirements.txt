@@ -1,0 +1,48 @@
+# ===== 기본 =====
+python-dotenv>=1.0.0
+pandas>=2.0.0
+numpy>=1.26.0
+tqdm>=4.66.0
+
+# ===== LangChain & RAG =====
+langchain>=0.3.0
+langchain-community>=0.3.0
+langchain-google-genai>=2.0.0      # Gemini
+langchain-upstage>=0.4.0           # Upstage Solar Pro
+langchain-chroma>=0.1.4
+chromadb>=0.5.0
+faiss-cpu>=1.8.0
+
+# ===== LLM API SDK (직접 호출용, 백업) =====
+google-generativeai>=0.8.0
+
+# ===== PDF 읽기 =====
+pypdf>=4.3.0
+pdfplumber>=0.11.0
+PyMuPDF>=1.24.0            # fitz — 표/이미지/레이아웃 추출에 유리
+pdf2image>=1.17.0          # 페이지→이미지 변환 (poppler 별도 설치 필요)
+camelot-py[cv]>=0.11.0     # 표 추출 (ghostscript 별도 설치 필요, 선택)
+
+# ===== OCR (사진으로 된 표 / 스캔본) =====
+pytesseract>=0.3.10        # tesseract 엔진 별도 설치 필요
+Pillow>=10.0.0
+easyocr>=1.7.1             # 한글 인식 강함, 선택
+
+# ===== HWP / Word 읽기 =====
+python-docx>=1.1.0
+docx2txt>=0.8
+pyhwp>=0.1b15              # .hwp(구버전 바이너리) 파싱 — 표/이미지는 불안정, 아래 안내 참고
+olefile>=0.47
+
+# ===== 임베딩 (오픈소스, API 임베딩과 비교용) =====
+sentence-transformers>=3.0.0
+
+# ===== 토크나이저 =====
+tiktoken>=0.7.0
+
+# ===== 평가 =====
+bert-score>=0.3.13
+ragas>=0.1.9               # 선택
+
+# ===== UI =====
+streamlit>=1.37.0
