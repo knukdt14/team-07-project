@@ -9,6 +9,7 @@ langchain>=0.3.0
 langchain-community>=0.3.0
 langchain-google-genai>=2.0.0      # Gemini
 langchain-upstage>=0.4.0           # Upstage Solar Pro
+langchain-groq>=0.2.0              # Groq (Llama/Qwen/DeepSeek 서빙)
 langchain-chroma>=0.1.4
 chromadb>=0.5.0
 faiss-cpu>=1.8.0

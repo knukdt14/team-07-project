@@ -5,7 +5,7 @@ evaluate.py
 
 실행 전 준비물:
   pip install -r requirements.txt   (bert-score, pandas, langchain 계열 포함되어 있음)
-  .env 에 UPSTAGE_API_KEY, GOOGLE_API_KEY 설정
+  .env 에 UPSTAGE_API_KEY, GOOGLE_API_KEY, GROQ_API_KEY 설정
   data/raw/ 에 원본 PDF 6개
   eval/questions.csv 존재 확인
 
@@ -43,9 +43,9 @@ LIMIT_QUESTIONS: Optional[int] = None
 # ---------------------------------------------------------------------------
 EXPERIMENTS = [
     {"name": "chroma_jhgan_solar", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "solar"},
-    {"name": "chroma_jhgan_gemini", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "gemini"},
+    {"name": "chroma_jhgan_groq_llama", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "groq_llama"},
+    {"name": "chroma_jhgan_groq_qwen", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "groq_qwen"},
     {"name": "faiss_snunlp_solar", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "solar"},
-    {"name": "faiss_snunlp_gemini", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "gemini"},
 ]
 
 # 환각 테스트 문항 (questions.csv 기준 Question ID=14, "지각 2번" 질문)

@@ -1,7 +1,7 @@
 """
 rag_chain.py
 - 검색된 문맥 + 질문을 프롬프트에 넣어 LLM이 답변하게 하는 RAG 체인 (LangChain LCEL)
-- LLM은 Upstage Solar / Gemini 두 가지를 get_llm(llm_key)로 동일하게 다룸
+- LLM은 Upstage Solar / Gemini / Groq(Llama, Qwen, DeepSeek)를 get_llm(llm_key)로 동일하게 다룸
 """
 
 import os
@@ -58,7 +58,31 @@ def get_llm(llm_key: str = "solar"):
         model = os.environ.get("GOOGLE_MODEL", "gemini-3.6-flash")
         return ChatGoogleGenerativeAI(model=model, google_api_key=api_key, temperature=0.0)
 
-    raise ValueError(f"알 수 없는 llm_key: {llm_key} (가능한 값: 'solar', 'gemini')")
+    # Groq: 모델 자체가 아니라 오픈소스 모델을 빠르게 서빙해주는 인프라.
+    # 모델별로 무료 쿼터가 따로 카운트됨. 라인업이 바뀌면 console.groq.com/docs/models 확인.
+    groq_models = {
+        "groq_llama": ("GROQ_LLAMA_MODEL", "llama-3.3-70b-versatile"),
+        "groq_qwen": ("GROQ_QWEN_MODEL", "qwen/qwen3.6-27b"),
+    }
+    if llm_key in groq_models:
+        from langchain_groq import ChatGroq
+
+        if not os.environ.get("GROQ_API_KEY"):
+            raise RuntimeError(".env에 GROQ_API_KEY가 없습니다.")
+        env_var, default_model = groq_models[llm_key]
+        model = os.environ.get(env_var, default_model)
+        kwargs = {"model": model, "temperature": 0.0}
+        if llm_key == "groq_qwen":
+            # qwen은 reasoning 모델이라 <think>...</think> 추론 과정을 답변에 그대로
+            # 섞어서 출력함 - reasoning_format="hidden"으로 최종 답변만 남김
+            # (llama 등 non-reasoning 모델은 이 파라미터 자체를 거부하므로 조건부 적용)
+            kwargs["reasoning_format"] = "hidden"
+        return ChatGroq(**kwargs)
+
+    raise ValueError(
+        f"알 수 없는 llm_key: {llm_key} "
+        f"(가능한 값: 'solar', 'gemini', {', '.join(repr(k) for k in groq_models)})"
+    )
 
 
 def get_rag_chain(retriever, llm_key: str = "solar"):
@@ -94,7 +118,7 @@ if __name__ == "__main__":
 
         query = "병가를 쓰려면 어떤 서류를 내야 해?"
 
-        for llm_key in ("solar", "gemini"):
+        for llm_key in ("solar", "gemini", "groq_llama", "groq_qwen"):
             print(f"\n================== [{llm_key}] ==================")
             try:
                 chain = get_rag_chain(retriever, llm_key=llm_key)
