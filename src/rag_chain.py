@@ -1,7 +1,7 @@
 """
 rag_chain.py
 - 검색된 문맥 + 질문을 프롬프트에 넣어 LLM이 답변하게 하는 RAG 체인 (LangChain LCEL)
-- LLM은 Upstage Solar / Hugging Face 공개 모델 두 가지를 get_llm(llm_key)로 동일하게 다룸
+- LLM은 Upstage Solar / Hugging Face / Google Gemini를 지원
 """
 
 import os
@@ -12,8 +12,9 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnablePassthrough
 from langchain_huggingface import ChatHuggingFace, HuggingFaceEndpoint
 from langchain_upstage import ChatUpstage
+from langchain_google_genai import ChatGoogleGenerativeAI
 
-# .env 파일에서 UPSTAGE_API_KEY, HF_TOKEN 로드
+# .env 파일 로드
 load_dotenv()
 
 
@@ -27,7 +28,6 @@ PROMPT = ChatPromptTemplate.from_template(
 당신은 KDT 훈련생들을 위한 전문적이고 친절한 행정 도우미 챗봇입니다.
 아래 제공된 [문맥(Context)]만을 바탕으로 훈련생의 [질문]에 답변해 주세요.
 문맥에 없는 내용은 절대 추측하거나 지어내지 말고, "제공된 규정에서는 해당 내용을 찾을 수 없습니다."라고 답변하세요.
-답변은 반드시 한국어로만 작성하고, 다른 언어(중국어, 영어 등)를 절대 섞지 마세요.
 
 [문맥]
 {context}
@@ -40,18 +40,13 @@ PROMPT = ChatPromptTemplate.from_template(
 )
 
 
-def get_llm(llm_key: str = "solar"):
-    """LLM 비교용 - key만 바꾸면 동일한 체인에서 다른 모델을 쓸 수 있음"""
+def get_llm(llm_key: str = "gemini"):
+    """llm_key에 따라 적절한 LLM 객체를 반환"""
     if llm_key == "solar":
-        # 모델명은 Upstage 콘솔(console.upstage.ai) 기준 최신 이름을 한 번 확인하세요.
-        # 이름이 바뀌었다면 .env에 UPSTAGE_MODEL=원하는모델명 을 추가하면 됩니다.
-        model = os.environ.get("UPSTAGE_MODEL", "solar-pro2")
+        model = os.environ.get("UPSTAGE_MODEL", "solar-pro")
         return ChatUpstage(model=model)
 
     if llm_key == "hf_open":
-        # 무료 Inference API는 모델별 가용성이 자주 바뀝니다.
-        # 404/503이 나면 .env에 HF_MODEL_ID=다른모델 (예: MLP-KTLim/llama-3-Korean-Bllossom-8B)을
-        # 추가해서 바꿔보세요.
         repo_id = os.environ.get("HF_MODEL_ID", "Qwen/Qwen2.5-7B-Instruct")
         endpoint = HuggingFaceEndpoint(
             repo_id=repo_id,
@@ -62,10 +57,17 @@ def get_llm(llm_key: str = "solar"):
         )
         return ChatHuggingFace(llm=endpoint)
 
-    raise ValueError(f"알 수 없는 llm_key: {llm_key} (가능한 값: 'solar', 'hf_open')")
+    if llm_key == "gemini":
+        # gemini-2.5-flash: 신규 발급 API 키에서 사용 제한됨
+        # gemini-1.5-flash: 서비스 완전 종료(404)
+        # -> gemini-2.5-flash-lite 또는 gemini-flash-latest 사용
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash-lite")
+        return ChatGoogleGenerativeAI(model=model, temperature=0)
+
+    raise ValueError(f"알 수 없는 llm_key: {llm_key} (가능한 값: 'solar', 'hf_open', 'gemini')")
 
 
-def get_rag_chain(retriever, llm_key: str = "solar"):
+def get_rag_chain(retriever, llm_key: str = "gemini"):
     print(f"\n[RAG Chain] LLM 로드 중... (llm_key={llm_key})")
     llm = get_llm(llm_key)
 
@@ -81,7 +83,6 @@ def get_rag_chain(retriever, llm_key: str = "solar"):
 
 
 if __name__ == "__main__":
-    # --- 단독 테스트 코드 ---
     from chunker import chunk_pages
     from loader import load_pdf_directory
     from retriever import get_or_build_store, get_retriever
@@ -92,13 +93,12 @@ if __name__ == "__main__":
         pages = load_pdf_directory("data/raw")
         chunks = chunk_pages(pages)
 
-        # 이미 만들어둔 faiss_db_snunlp가 있으면 재사용, 없으면 새로 구축
         store = get_or_build_store("faiss", "snunlp", chunks)
         retriever = get_retriever(store, search_type="similarity", k=3)
 
         query = "병가를 쓰려면 어떤 서류를 내야 해?"
 
-        for llm_key in ("solar", "hf_open"):
+        for llm_key in ("solar", "hf_open", "gemini"):
             print(f"\n================== [{llm_key}] ==================")
             try:
                 chain = get_rag_chain(retriever, llm_key=llm_key)

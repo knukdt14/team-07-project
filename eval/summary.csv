@@ -1,5 +1,5 @@
 ﻿실험,임베딩,벡터DB,LLM,평균_BERTScore_F1,평균_LLM평가점수,환각테스트_통과
-chroma_jhgan_solar,jhgan,chroma,solar,0.53748313387235,4.333333333333333,True
-chroma_jhgan_hf,jhgan,chroma,hf_open,0.5053243696689605,1.6666666666666667,False
-faiss_snunlp_solar,snunlp,faiss,solar,0.5538646101951599,3.8,True
-faiss_snunlp_hf,snunlp,faiss,hf_open,0.28966864148775734,0.0,False
+chroma_jhgan_solar,jhgan,chroma,solar,0.5576192657152812,3.7333333333333334,True
+chroma_jhgan_hf,jhgan,chroma,hf_open,0.3801933983961741,0.7333333333333333,False
+faiss_snunlp_solar,snunlp,faiss,solar,0.5410321493943532,3.466666666666667,True
+faiss_snunlp_hf,snunlp,faiss,hf_open,0.3781644324461619,0.6666666666666666,False
