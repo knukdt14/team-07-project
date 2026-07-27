@@ -46,3 +46,5 @@ ragas>=0.1.9               # 선택
 
 # ===== UI =====
 streamlit>=1.37.0
+
+langchain-huggingface
