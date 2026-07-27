@@ -5,7 +5,7 @@ evaluate.py
 
 실행 전 준비물:
   pip install -r requirements.txt   (bert-score, pandas, langchain 계열 포함되어 있음)
-  .env 에 UPSTAGE_API_KEY, HF_TOKEN 설정
+  .env 에 UPSTAGE_API_KEY, GOOGLE_API_KEY 설정
   data/raw/ 에 원본 PDF 6개
   eval/questions.csv 존재 확인
 
@@ -33,22 +33,19 @@ QUESTIONS_PATH = "eval/questions.csv"
 RESULTS_DIR = "eval"
 TOP_K = 5
 
-# 테스트할 때 15문항 x 4실험을 다 돌리면 시간/API 비용이 아까우니, 정수를 넣으면
+# 테스트할 때 15문항 x 실험 수를 다 돌리면 시간/API 비용이 아까우니, 정수를 넣으면
 # 앞에서 N개만 돌립니다. 전체 실행할 땐 None으로 두세요.
 LIMIT_QUESTIONS: Optional[int] = None
 
 # ---------------------------------------------------------------------------
 # 실험 조합: (실험이름, 벡터DB, 임베딩모델key, LLM key)
 # 임베딩모델 / 벡터DB / LLM 세 축을 각각 최소 1번씩 바꿔서 비교하도록 구성했습니다.
-# 조합을 더 늘리고 싶으면(예: 풀 4x2x2) 여기에 dict를 추가하면 됩니다.
 # ---------------------------------------------------------------------------
 EXPERIMENTS = [
     {"name": "chroma_jhgan_solar", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "solar"},
     {"name": "chroma_jhgan_gemini", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "gemini"},
     {"name": "faiss_snunlp_solar", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "solar"},
     {"name": "faiss_snunlp_gemini", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "gemini"},
-    # hf_open(Qwen)은 무료 크레딧 소진(402 Payment Required)으로 현재 비교에서 제외.
-    # 크레딧 충전 후 재비교하려면 위 llm_key를 다시 "hf_open"으로 바꾸면 됨.
 ]
 
 # 환각 테스트 문항 (questions.csv 기준 Question ID=14, "지각 2번" 질문)

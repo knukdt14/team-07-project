@@ -1,7 +1,7 @@
 """
 rag_chain.py
 - 검색된 문맥 + 질문을 프롬프트에 넣어 LLM이 답변하게 하는 RAG 체인 (LangChain LCEL)
-- LLM은 Upstage Solar / Hugging Face 공개 모델 / Google Gemini를 get_llm(llm_key)로 동일하게 다룸
+- LLM은 Upstage Solar / Gemini 두 가지를 get_llm(llm_key)로 동일하게 다룸
 """
 
 import os
@@ -10,11 +10,9 @@ from dotenv import load_dotenv
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnablePassthrough
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_huggingface import ChatHuggingFace, HuggingFaceEndpoint
 from langchain_upstage import ChatUpstage
 
-# .env 파일에서 UPSTAGE_API_KEY, HF_TOKEN, GOOGLE_API_KEY 로드
+# .env 파일에서 UPSTAGE_API_KEY, GOOGLE_API_KEY 로드
 load_dotenv()
 
 
@@ -49,26 +47,18 @@ def get_llm(llm_key: str = "solar"):
         model = os.environ.get("UPSTAGE_MODEL", "solar-pro2")
         return ChatUpstage(model=model)
 
-    if llm_key == "hf_open":
-        # 무료 Inference API는 모델별 가용성이 자주 바뀝니다.
-        # 404/503이 나면 .env에 HF_MODEL_ID=다른모델 (예: MLP-KTLim/llama-3-Korean-Bllossom-8B)을
-        # 추가해서 바꿔보세요.
-        repo_id = os.environ.get("HF_MODEL_ID", "Qwen/Qwen2.5-7B-Instruct")
-        endpoint = HuggingFaceEndpoint(
-            repo_id=repo_id,
-            task="text-generation",
-            huggingfacehub_api_token=os.environ.get("HF_TOKEN"),
-            max_new_tokens=512,
-            temperature=0.01,
-        )
-        return ChatHuggingFace(llm=endpoint)
-
     if llm_key == "gemini":
-        # 모델명이 바뀌면 .env에 GEMINI_MODEL=원하는모델명 을 추가하면 됩니다.
-        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
-        return ChatGoogleGenerativeAI(model=model, temperature=0.01)
+        # langchain-google-genai는 requirements.txt에 이미 있음 (pip install -r requirements.txt)
+        from langchain_google_genai import ChatGoogleGenerativeAI
 
-    raise ValueError(f"알 수 없는 llm_key: {llm_key} (가능한 값: 'solar', 'hf_open', 'gemini')")
+        api_key = os.environ.get("GOOGLE_API_KEY")
+        if not api_key:
+            raise RuntimeError(".env에 GOOGLE_API_KEY가 없습니다.")
+        # 모델명이 바뀌었다면 .env에 GOOGLE_MODEL=원하는모델명 을 추가하면 됩니다.
+        model = os.environ.get("GOOGLE_MODEL", "gemini-3.6-flash")
+        return ChatGoogleGenerativeAI(model=model, google_api_key=api_key, temperature=0.0)
+
+    raise ValueError(f"알 수 없는 llm_key: {llm_key} (가능한 값: 'solar', 'gemini')")
 
 
 def get_rag_chain(retriever, llm_key: str = "solar"):
@@ -104,7 +94,7 @@ if __name__ == "__main__":
 
         query = "병가를 쓰려면 어떤 서류를 내야 해?"
 
-        for llm_key in ("solar", "hf_open"):
+        for llm_key in ("solar", "gemini"):
             print(f"\n================== [{llm_key}] ==================")
             try:
                 chain = get_rag_chain(retriever, llm_key=llm_key)
