@@ -1,11 +1,11 @@
 """
 chunker.py
-- 문서(source) 단위로 텍스트를 이어붙인 뒤 overlap을 두고 청킹
-  (페이지 경계에서 조항 문맥이 끊기는 문제 개선)
-- step <= 0 무한 루프 방지 예외 처리
-- 마지막 자투리 청크(MIN_CHUNK_SIZE 미만) 이전 청크 병합 처리
+- 문서(source) 단위로 텍스트를 이어붙인 뒤,
+  "제○조" / "①②③..." / "1. 2. 3..." 같은 조항·항목 경계에서 나눠서 청킹
+  (글자 수로만 자르면 표/항목이 뒤섞여서 검색이 흐려지는 문제 개선)
 """
 
+import re
 from dataclasses import dataclass
 from typing import List
 from itertools import groupby
@@ -14,7 +14,9 @@ from loader import PageDoc  # loader.py의 PageDoc 재사용
 
 CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 150
-MIN_CHUNK_SIZE = 50  # 자투리 청크 최소 기준 (이보다 짧으면 이전 청크에 병합)
+
+# 조/항/호 경계 패턴: "제15조(", "제15조의2(", "①"~"⑬", "1. " 같은 표시 앞에서 자름
+SPLIT_PATTERN = re.compile(r"(?=\n(?:제\d+조(?:의\d+)?\(|[①-⑬]|\d+\.\s))")
 
 
 @dataclass
@@ -25,68 +27,88 @@ class Chunk:
     text: str
 
 
-def chunk_pages(
-    pages: List[PageDoc],
-    chunk_size: int = CHUNK_SIZE,
-    overlap: int = CHUNK_OVERLAP,
-    min_chunk_size: int = MIN_CHUNK_SIZE
-) -> List[Chunk]:
-    """같은 source(파일) 안에서는 페이지 텍스트를 이어붙여서 청킹.
-    페이지 경계에서 조항 제목/문맥이 잘리는 걸 막기 위해 overlap을 둠.
-    """
-    # 1. 무한 루프 방지 검증
-    if overlap >= chunk_size:
-        raise ValueError(f"overlap({overlap})은 chunk_size({chunk_size})보다 작아야 합니다.")
+def _build_source_text(group: List[PageDoc]):
+    """같은 source(파일)의 페이지들을 이어붙이고, 글자 위치 -> page_num 매핑을 만듦"""
+    full_text = ""
+    char_to_page = []
 
+    for page in group:
+        if not page.text:
+            continue
+        full_text += page.text + "\n"
+        char_to_page.extend([page.page_num] * (len(page.text) + 1))
+
+    return full_text, char_to_page
+
+
+def _split_into_segments(full_text: str) -> List[str]:
+    """조항/항목 경계 기준으로 텍스트를 세그먼트로 나눔.
+    경계 표시가 하나도 없으면 원문 전체가 세그먼트 1개로 반환됨."""
+    segments = SPLIT_PATTERN.split(full_text)
+    return [s for s in segments if s.strip()]
+
+
+def _pack_segments(
+    segments: List[str], full_text: str, char_to_page: List[int],
+    source: str, chunk_size: int, overlap: int,
+) -> List[Chunk]:
+    """세그먼트들을 chunk_size를 넘지 않는 선에서 순서대로 채워 넣음.
+    세그먼트 하나가 chunk_size보다 크면(예: 큰 표) 그 세그먼트만 별도 청크로 둠."""
     chunks = []
     chunk_counter = 0
-    step = chunk_size - overlap
 
-    # source(파일)별로 그룹핑 - 파일이 바뀌면 새로 시작
+    current_text = ""
+    current_start_offset = 0  # full_text 내에서 현재 청크가 시작하는 위치 (page_num 계산용)
+    cursor = 0  # full_text 내 진행 위치 (세그먼트 오프셋 추적용)
+
+    def flush(text: str, start_offset: int):
+        nonlocal chunk_counter
+        if not text.strip():
+            return
+        page_num = char_to_page[start_offset] if start_offset < len(char_to_page) else char_to_page[-1]
+        chunks.append(Chunk(
+            chunk_id=f"{source}_c{chunk_counter}",
+            source=source,
+            page_num=page_num,
+            text=text.strip(),
+        ))
+        chunk_counter += 1
+
+    for seg in segments:
+        seg_offset = full_text.find(seg, cursor)
+        if seg_offset == -1:
+            seg_offset = cursor
+        cursor = seg_offset + len(seg)
+
+        if not current_text:
+            current_start_offset = seg_offset
+
+        # 지금 세그먼트를 더하면 너무 길어지는 경우 -> 지금까지 쌓인 걸 먼저 청크로 내보냄
+        if current_text and len(current_text) + len(seg) > chunk_size:
+            flush(current_text, current_start_offset)
+
+            # overlap: 방금 청크의 마지막 부분(overlap 길이만큼)을 다음 청크 앞에 이어 붙임
+            tail = current_text[-overlap:] if overlap > 0 else ""
+            current_text = tail + seg
+            current_start_offset = seg_offset
+        else:
+            current_text += seg
+
+    flush(current_text, current_start_offset)
+    return chunks
+
+
+def chunk_pages(pages: List[PageDoc], chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> List[Chunk]:
+    chunks = []
+
     for source, group in groupby(pages, key=lambda p: p.source):
         group = list(group)
-
-        # 페이지들을 이어붙이면서, 각 글자 위치가 몇 페이지에 속하는지 기록
-        full_text = ""
-        char_to_page = []  # char_to_page[i] = 그 위치 글자가 속한 page_num
-
-        for page in group:
-            if not page.text:
-                continue
-            full_text += page.text + "\n"
-            char_to_page.extend([page.page_num] * (len(page.text) + 1))
-
+        full_text, char_to_page = _build_source_text(group)
         if not full_text:
             continue
 
-        start = 0
-        total_len = len(full_text)
-
-        while start < total_len:
-            end = start + chunk_size
-            chunk_text = full_text[start:end]
-
-            # 2. 마지막 자투리 청크 처리
-            # 남은 자투리가 너무 짧고 이미 만들어진 청크가 있다면, 독립 청크 대신 이전 청크에 병합
-            if len(chunk_text) < min_chunk_size and chunks:
-                # 단, 이전 청크가 현재 파일(source)의 것인지 확인
-                if chunks[-1].source == source:
-                    # 이전 청크의 중복 구간(overlap)을 제외한 순수 '새로운' 텍스트 부분만 추출해서 덧붙임
-                    extra_text = full_text[start + overlap:end] if start + overlap < end else ""
-                    if extra_text:
-                        chunks[-1].text += extra_text
-                    break  # 자투리 병합 완료 후 종료
-
-            page_num = char_to_page[start] if start < len(char_to_page) else char_to_page[-1]
-
-            chunks.append(Chunk(
-                chunk_id=f"{source}_c{chunk_counter}",
-                source=source,
-                page_num=page_num,
-                text=chunk_text,
-            ))
-            chunk_counter += 1
-            start += step
+        segments = _split_into_segments(full_text)
+        chunks.extend(_pack_segments(segments, full_text, char_to_page, source, chunk_size, overlap))
 
     return chunks
 
@@ -103,4 +125,4 @@ if __name__ == "__main__":
 
     print("---- 샘플 청크 3개 ----")
     for c in chunks[:3]:
-        print(f"[{c.chunk_id}] (Page {c.page_num}) {c.text[:100]}...")
+        print(f"[{c.chunk_id}] {c.text[:100]}...")
