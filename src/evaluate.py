@@ -44,9 +44,11 @@ LIMIT_QUESTIONS: Optional[int] = None
 # ---------------------------------------------------------------------------
 EXPERIMENTS = [
     {"name": "chroma_jhgan_solar", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "solar"},
-    {"name": "chroma_jhgan_hf", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "hf_open"},
+    {"name": "chroma_jhgan_gemini", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "gemini"},
     {"name": "faiss_snunlp_solar", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "solar"},
-    {"name": "faiss_snunlp_hf", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "hf_open"},
+    {"name": "faiss_snunlp_gemini", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "gemini"},
+    # hf_open(Qwen)은 무료 크레딧 소진(402 Payment Required)으로 현재 비교에서 제외.
+    # 크레딧 충전 후 재비교하려면 위 llm_key를 다시 "hf_open"으로 바꾸면 됨.
 ]
 
 # 환각 테스트 문항 (questions.csv 기준 Question ID=14, "지각 2번" 질문)

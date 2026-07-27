@@ -1,7 +1,7 @@
 """
 rag_chain.py
 - 검색된 문맥 + 질문을 프롬프트에 넣어 LLM이 답변하게 하는 RAG 체인 (LangChain LCEL)
-- LLM은 Upstage Solar / Hugging Face 공개 모델 두 가지를 get_llm(llm_key)로 동일하게 다룸
+- LLM은 Upstage Solar / Hugging Face 공개 모델 / Google Gemini를 get_llm(llm_key)로 동일하게 다룸
 """
 
 import os
@@ -10,10 +10,11 @@ from dotenv import load_dotenv
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnablePassthrough
+from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_huggingface import ChatHuggingFace, HuggingFaceEndpoint
 from langchain_upstage import ChatUpstage
 
-# .env 파일에서 UPSTAGE_API_KEY, HF_TOKEN 로드
+# .env 파일에서 UPSTAGE_API_KEY, HF_TOKEN, GOOGLE_API_KEY 로드
 load_dotenv()
 
 
@@ -62,7 +63,12 @@ def get_llm(llm_key: str = "solar"):
         )
         return ChatHuggingFace(llm=endpoint)
 
-    raise ValueError(f"알 수 없는 llm_key: {llm_key} (가능한 값: 'solar', 'hf_open')")
+    if llm_key == "gemini":
+        # 모델명이 바뀌면 .env에 GEMINI_MODEL=원하는모델명 을 추가하면 됩니다.
+        model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        return ChatGoogleGenerativeAI(model=model, temperature=0.01)
+
+    raise ValueError(f"알 수 없는 llm_key: {llm_key} (가능한 값: 'solar', 'hf_open', 'gemini')")
 
 
 def get_rag_chain(retriever, llm_key: str = "solar"):
