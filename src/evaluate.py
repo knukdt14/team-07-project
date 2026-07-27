@@ -5,15 +5,16 @@ evaluate.py
 
 실행 전 준비물:
   pip install -r requirements.txt   (bert-score, pandas, langchain 계열 포함되어 있음)
-  .env 에 UPSTAGE_API_KEY, HF_TOKEN 설정
+  .env 에 UPSTAGE_API_KEY, GOOGLE_API_KEY, GROQ_API_KEY 설정 (안 쓰는 LLM은 키 없어도 됨)
   data/raw/ 에 원본 PDF 6개
   eval/questions.csv 존재 확인
 
 실행:
   python evaluate.py
-결과:
-  eval/results_<실험이름>.csv  (질문별 RAG 답변 + BERTScore + judge 점수/사유)
-  eval/summary.csv, eval/summary.md  (실험별 평균 점수 비교표)
+결과 (파일명에 QUESTIONS_PATH의 데이터셋 이름이 붙어서, questions.csv/questions30.csv를
+      번갈아 돌려도 서로 덮어쓰지 않음):
+  eval/results_<데이터셋>_<실험이름>.csv  (질문별 RAG 답변 + BERTScore + judge 점수/사유)
+  eval/summary_<데이터셋>.csv, eval/summary_<데이터셋>.md  (실험별 평균 점수 비교표)
 """
 
 import json
@@ -29,24 +30,46 @@ from loader import load_pdf_directory
 from rag_chain import get_llm, get_rag_chain
 from retriever import get_or_build_store, get_retriever
 
+# 비교할 질문셋을 바꾸고 싶으면 이 경로만 바꿔서 두 번 실행하면 됨
+# (예: "eval/questions.csv" <-> "eval/questions30.csv")
 QUESTIONS_PATH = "eval/questions.csv"
 RESULTS_DIR = "eval"
 TOP_K = 5
 
-# 테스트할 때 15문항 x 4실험을 다 돌리면 시간/API 비용이 아까우니, 정수를 넣으면
+# 결과 파일명에 붙는 데이터셋 태그 (questions.csv -> "questions", questions30.csv -> "questions30")
+DATASET_TAG = os.path.splitext(os.path.basename(QUESTIONS_PATH))[0]
+
+# 테스트할 때 문항 x 실험 수를 다 돌리면 시간/API 비용이 아까우니, 정수를 넣으면
 # 앞에서 N개만 돌립니다. 전체 실행할 땐 None으로 두세요.
 LIMIT_QUESTIONS: Optional[int] = None
 
 # ---------------------------------------------------------------------------
-# 실험 조합: (실험이름, 벡터DB, 임베딩모델key, LLM key)
-# 임베딩모델 / 벡터DB / LLM 세 축을 각각 최소 1번씩 바꿔서 비교하도록 구성했습니다.
-# 조합을 더 늘리고 싶으면(예: 풀 4x2x2) 여기에 dict를 추가하면 됩니다.
+# 비교할 LLM 목록: 여기 리스트에 문자열만 넣었다 뺐다 하면 됨 (get_llm이 지원하는 llm_key 기준)
+# 가능한 값: "solar", "gemini", "groq_llama", "groq_qwen", "hf_open"
 # ---------------------------------------------------------------------------
+LLM_KEYS_TO_COMPARE = [
+    "solar",
+    "gemini",
+    "groq_llama",
+    "groq_qwen",
+    # "hf_open",  # 무료 크레딧 소진 시 주석 처리
+]
+
+# 비교할 임베딩모델 x 벡터DB 조합. 필요하면 두 번째 줄처럼 추가/주석 처리
+RETRIEVAL_CONFIGS = [
+    {"vector_backend": "chroma", "embed_key": "jhgan"},
+    # {"vector_backend": "faiss", "embed_key": "snunlp"},
+]
+
 EXPERIMENTS = [
-    {"name": "chroma_jhgan_solar", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "solar"},
-    {"name": "chroma_jhgan_hf", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "hf_open"},
-    {"name": "faiss_snunlp_solar", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "solar"},
-    {"name": "faiss_snunlp_hf", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "hf_open"},
+    {
+        "name": f"{rc['vector_backend']}_{rc['embed_key']}_{llm_key}",
+        "vector_backend": rc["vector_backend"],
+        "embed_key": rc["embed_key"],
+        "llm_key": llm_key,
+    }
+    for rc in RETRIEVAL_CONFIGS
+    for llm_key in LLM_KEYS_TO_COMPARE
 ]
 
 # 환각 테스트 문항 (questions.csv 기준 Question ID=14, "지각 2번" 질문)
@@ -147,7 +170,7 @@ def run_experiment(exp: dict, questions_df: pd.DataFrame, chunks, judge_llm) -> 
     )
     result_df["BERTScore_F1"] = f1.tolist()
 
-    out_path = os.path.join(RESULTS_DIR, f"results_{exp['name']}.csv")
+    out_path = os.path.join(RESULTS_DIR, f"results_{DATASET_TAG}_{exp['name']}.csv")
     result_df.to_csv(out_path, index=False, encoding="utf-8-sig")
     print(f"저장: {out_path}")
 
@@ -210,10 +233,12 @@ def main():
         )
 
     summary_df = pd.DataFrame(summary_rows)
-    summary_df.to_csv(os.path.join(RESULTS_DIR, "summary.csv"), index=False, encoding="utf-8-sig")
+    summary_csv_path = os.path.join(RESULTS_DIR, f"summary_{DATASET_TAG}.csv")
+    summary_md_path = os.path.join(RESULTS_DIR, f"summary_{DATASET_TAG}.md")
+    summary_df.to_csv(summary_csv_path, index=False, encoding="utf-8-sig")
 
     # report.pdf / README에 바로 붙여넣을 수 있는 마크다운 표도 같이 생성
-    with open(os.path.join(RESULTS_DIR, "summary.md"), "w", encoding="utf-8") as f:
+    with open(summary_md_path, "w", encoding="utf-8") as f:
         f.write("| 실험 | 임베딩 | 벡터DB | LLM | 평균 BERTScore(F1) | 평균 Judge점수 | 환각테스트 |\n")
         f.write("|---|---|---|---|---|---|---|\n")
         for _, r in summary_df.iterrows():
@@ -224,7 +249,7 @@ def main():
             )
 
     print_summary(summary_df)
-    print(f"\n요약 저장 완료: {RESULTS_DIR}/summary.csv, {RESULTS_DIR}/summary.md")
+    print(f"\n요약 저장 완료: {summary_csv_path}, {summary_md_path}")
 
 
 if __name__ == "__main__":
