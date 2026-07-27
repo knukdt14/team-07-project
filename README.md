@@ -41,15 +41,31 @@ KDT 훈련생들은 출결, 휴가·공가, 훈련장려금, 제적 기준 등 �
 
 ## 폴더 구조
 team-07-project/
-├── data/ # 규정집 원본 (개인정보 마스킹본).
-├── src/
-│ ├── loader.py
-│ ├── chunker.py
-│ ├── embedder.py
-│ └── retriever.py
-├── notebooks/
 ├── README.md
-└── requirements.txt
+├── requirements.txt
+├── .gitignore
+├── LICENSE
+├── data/
+│   └── kdt_규정집_masked.pdf     # 개인정보 마스킹본
+├── src/
+│   ├── loader.py                 # PDF 로드
+│   ├── chunker.py                # 청킹 (chunk_size/overlap 파라미터화)
+│   ├── embedder.py               # 임베딩 모델 로드/비교
+│   ├── retriever.py              # 벡터DB 저장 + 검색
+│   ├── rag_chain.py              # LCEL 체인 (prompt + llm)
+│   ├── evaluate.py               # BERTScore/Ragas 평가
+│   └── main.py                   # Streamlit 앱 진입점
+├── eval/
+│   ├── questions.csv
+│   ├── references.csv
+│   └── results.csv               # 실험 조합별 결과표
+├── notebooks/                    # 조합별 실험용 노트북
+├── docs/
+│   └── setup.md                  # 개발환경(venv) 세팅 안내문
+├── report/
+│   └── report.pdf
+└── slides/
+    └── presentation.pdf
 
 ## 실행 방법
 ```bash
