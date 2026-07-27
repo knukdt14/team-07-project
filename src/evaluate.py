@@ -1,3 +1,231 @@
-"""BERTScore/Ragas를 이용해 답변 정확도를 평가하는 모듈."""
+"""
+evaluate.py
+- eval/questions.csv(질문/정답)를 기준으로 (임베딩모델 x 벡터DB x LLM) 조합별로
+  RAG 답변을 생성하고 BERTScore + LLM-as-judge 점수를 매겨 비교표를 만든다.
 
-# TODO: BERTScore/Ragas 평가 로직 구현
+실행 전 준비물:
+  pip install -r requirements.txt   (bert-score, pandas, langchain 계열 포함되어 있음)
+  .env 에 UPSTAGE_API_KEY, HF_TOKEN 설정
+  data/raw/ 에 원본 PDF 6개
+  eval/questions.csv 존재 확인
+
+실행:
+  python evaluate.py
+결과:
+  eval/results_<실험이름>.csv  (질문별 RAG 답변 + BERTScore + judge 점수/사유)
+  eval/summary.csv, eval/summary.md  (실험별 평균 점수 비교표)
+"""
+
+import json
+import os
+import re
+from typing import Dict, Optional
+
+import pandas as pd
+from bert_score import score as bertscore_score
+
+from chunker import chunk_pages
+from loader import load_pdf_directory
+from rag_chain import get_llm, get_rag_chain
+from retriever import get_or_build_store, get_retriever
+
+QUESTIONS_PATH = "eval/questions.csv"
+RESULTS_DIR = "eval"
+TOP_K = 5
+
+# 테스트할 때 15문항 x 4실험을 다 돌리면 시간/API 비용이 아까우니, 정수를 넣으면
+# 앞에서 N개만 돌립니다. 전체 실행할 땐 None으로 두세요.
+LIMIT_QUESTIONS: Optional[int] = None
+
+# ---------------------------------------------------------------------------
+# 실험 조합: (실험이름, 벡터DB, 임베딩모델key, LLM key)
+# 임베딩모델 / 벡터DB / LLM 세 축을 각각 최소 1번씩 바꿔서 비교하도록 구성했습니다.
+# 조합을 더 늘리고 싶으면(예: 풀 4x2x2) 여기에 dict를 추가하면 됩니다.
+# ---------------------------------------------------------------------------
+EXPERIMENTS = [
+    {"name": "chroma_jhgan_solar", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "solar"},
+    {"name": "chroma_jhgan_hf", "vector_backend": "chroma", "embed_key": "jhgan", "llm_key": "hf_open"},
+    {"name": "faiss_snunlp_solar", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "solar"},
+    {"name": "faiss_snunlp_hf", "vector_backend": "faiss", "embed_key": "snunlp", "llm_key": "hf_open"},
+]
+
+# 환각 테스트 문항 (questions.csv 기준 Question ID=14, "지각 2번" 질문)
+HALLUCINATION_TEST_QID = 14
+HALLUCINATION_PASS_THRESHOLD = 4  # judge 점수가 이 값 이상이면 "통과"로 간주
+
+JUDGE_PROMPT = """당신은 RAG 챗봇의 답변 품질을 평가하는 채점자입니다.
+아래 [질문]에 대한 [정답]과 챗봇의 [생성된 답변]을 비교해서 0~5점으로 채점하세요.
+
+채점 기준:
+- 5점: 정답의 핵심 내용을 정확히 포함하고 사실관계가 틀리지 않음
+- 3~4점: 핵심은 맞지만 일부 수치/조건이 부정확하거나 불완전함
+- 1~2점: 관련은 있으나 핵심 내용이 틀리거나 근거 없이 추측함(할루시네이션)
+- 0점: 완전히 틀렸거나 질문과 무관한 답변
+- 정답이 "규정에 명시가 없다"는 취지인데 답변도 같은 취지로 "확인할 수 없다"고 정확히
+  답했다면 5점을 주세요 (모른다고 답하는 것 자체가 정답인 경우입니다).
+
+[질문]
+{question}
+
+[정답]
+{ground_truth}
+
+[생성된 답변]
+{rag_answer}
+
+아래 JSON 형식으로만 답하세요. 다른 텍스트는 출력하지 마세요.
+{{"score": <0~5 정수>, "reason": "<한 문장 채점 사유>"}}
+한글만 써라
+"""
+
+
+def parse_judge_response(raw: str) -> Dict:
+    """judge LLM 응답에서 JSON을 최대한 안전하게 파싱"""
+    match = re.search(r"\{.*\}", raw, re.DOTALL)
+    if not match:
+        return {"score": None, "reason": f"[파싱 실패] {raw[:200]}"}
+    try:
+        data = json.loads(match.group(0))
+        return {"score": data.get("score"), "reason": data.get("reason", "")}
+    except json.JSONDecodeError:
+        return {"score": None, "reason": f"[JSON 파싱 실패] {raw[:200]}"}
+
+
+def judge_answer(judge_llm, question: str, ground_truth: str, rag_answer: str) -> Dict:
+    prompt = JUDGE_PROMPT.format(question=question, ground_truth=ground_truth, rag_answer=rag_answer)
+    try:
+        raw = judge_llm.invoke(prompt).content
+        return parse_judge_response(raw)
+    except Exception as e:
+        return {"score": None, "reason": f"[judge 호출 실패] {e}"}
+
+
+def run_experiment(exp: dict, questions_df: pd.DataFrame, chunks, judge_llm) -> pd.DataFrame:
+    print(
+        f"\n{'=' * 60}\n실험: {exp['name']}  "
+        f"(임베딩={exp['embed_key']}, 벡터DB={exp['vector_backend']}, LLM={exp['llm_key']})\n{'=' * 60}"
+    )
+
+    store = get_or_build_store(exp["vector_backend"], exp["embed_key"], chunks)
+    retriever = get_retriever(store, k=TOP_K)
+    chain = get_rag_chain(retriever, llm_key=exp["llm_key"])
+
+    rows = []
+    for _, row in questions_df.iterrows():
+        question = row["Question"]
+        ground_truth = row["Ground Truth"]
+
+        try:
+            rag_answer = chain.invoke(question)
+        except Exception as e:
+            rag_answer = f"[RAG 호출 실패] {e}"
+
+        judged = judge_answer(judge_llm, question, ground_truth, rag_answer)
+
+        rows.append(
+            {
+                "Question ID": row["Question ID"],
+                "Question": question,
+                "Ground Truth": ground_truth,
+                "Reference Source": row["Reference Source"],
+                "RAG 시스템 답변": rag_answer,
+                "LLM 평가 점수": judged["score"],
+                "LLM 평가 사유": judged["reason"],
+            }
+        )
+        print(f"  [{row['Question ID']:>2}] judge={judged['score']}  {str(question)[:30]}...")
+
+    result_df = pd.DataFrame(rows)
+
+    # BERTScore는 한 번에 배치로 계산하는 게 훨씬 빠름 (질문마다 호출하지 않음)
+    cands = result_df["RAG 시스템 답변"].tolist()
+    refs = result_df["Ground Truth"].tolist()
+    # klue/bert-base는 bert_score의 내장 모델 목록에 없어서 num_layers를 직접 지정해야 함
+    # (12-layer BERT-base 계열 관례값 9 사용, bert-base-multilingual-cased와 동일)
+    _, _, f1 = bertscore_score(
+        cands, refs, model_type="klue/bert-base", num_layers=9, verbose=False
+    )
+    result_df["BERTScore_F1"] = f1.tolist()
+
+    out_path = os.path.join(RESULTS_DIR, f"results_{exp['name']}.csv")
+    result_df.to_csv(out_path, index=False, encoding="utf-8-sig")
+    print(f"저장: {out_path}")
+
+    return result_df
+
+
+def print_summary(summary_df: pd.DataFrame) -> None:
+    print("\n" + "=" * 82)
+    print("실험 결과 요약 (BERTScore/Judge점수는 높을수록 좋음)")
+    print("=" * 82)
+    header = f"{'실험':<22}{'임베딩':<10}{'벡터DB':<8}{'LLM':<10}{'BERTScore':>11}{'Judge평균':>11}{'환각테스트':>10}"
+    print(header)
+    print("-" * len(header))
+    for _, r in summary_df.iterrows():
+        halluc = "통과" if r["환각테스트_통과"] else "미통과"
+        print(
+            f"{r['실험']:<22}{r['임베딩']:<10}{r['벡터DB']:<8}{r['LLM']:<10}"
+            f"{r['평균_BERTScore_F1']:>11.4f}{r['평균_LLM평가점수']:>11.2f}{halluc:>10}"
+        )
+    print("=" * 82)
+
+
+def main():
+    os.makedirs(RESULTS_DIR, exist_ok=True)
+
+    questions_df = pd.read_csv(QUESTIONS_PATH)
+    if LIMIT_QUESTIONS:
+        questions_df = questions_df.head(LIMIT_QUESTIONS)
+        print(f"[테스트 모드] 질문 {LIMIT_QUESTIONS}개만 실행합니다.")
+
+    print("PDF 로딩 및 청킹 중...")
+    pages = load_pdf_directory("data/raw")
+    chunks = chunk_pages(pages)
+    print(f"총 {len(chunks)}개 청크 준비 완료")
+
+    # judge는 모든 실험에 동일하게 적용해야 공정한 비교가 됨 -> Solar로 고정
+    judge_llm = get_llm("solar")
+
+    summary_rows = []
+    for exp in EXPERIMENTS:
+        result_df = run_experiment(exp, questions_df, chunks, judge_llm)
+
+        halluc_row = result_df[result_df["Question ID"] == HALLUCINATION_TEST_QID]
+        halluc_pass = bool(
+            not halluc_row.empty
+            and pd.notna(halluc_row["LLM 평가 점수"].iloc[0])
+            and halluc_row["LLM 평가 점수"].iloc[0] >= HALLUCINATION_PASS_THRESHOLD
+        )
+
+        summary_rows.append(
+            {
+                "실험": exp["name"],
+                "임베딩": exp["embed_key"],
+                "벡터DB": exp["vector_backend"],
+                "LLM": exp["llm_key"],
+                "평균_BERTScore_F1": result_df["BERTScore_F1"].mean(),
+                "평균_LLM평가점수": result_df["LLM 평가 점수"].mean(skipna=True),
+                "환각테스트_통과": halluc_pass,
+            }
+        )
+
+    summary_df = pd.DataFrame(summary_rows)
+    summary_df.to_csv(os.path.join(RESULTS_DIR, "summary.csv"), index=False, encoding="utf-8-sig")
+
+    # report.pdf / README에 바로 붙여넣을 수 있는 마크다운 표도 같이 생성
+    with open(os.path.join(RESULTS_DIR, "summary.md"), "w", encoding="utf-8") as f:
+        f.write("| 실험 | 임베딩 | 벡터DB | LLM | 평균 BERTScore(F1) | 평균 Judge점수 | 환각테스트 |\n")
+        f.write("|---|---|---|---|---|---|---|\n")
+        for _, r in summary_df.iterrows():
+            halluc = "통과" if r["환각테스트_통과"] else "미통과"
+            f.write(
+                f"| {r['실험']} | {r['임베딩']} | {r['벡터DB']} | {r['LLM']} "
+                f"| {r['평균_BERTScore_F1']:.4f} | {r['평균_LLM평가점수']:.2f} | {halluc} |\n"
+            )
+
+    print_summary(summary_df)
+    print(f"\n요약 저장 완료: {RESULTS_DIR}/summary.csv, {RESULTS_DIR}/summary.md")
+
+
+if __name__ == "__main__":
+    main()

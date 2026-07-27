@@ -1,29 +1,25 @@
 """
 retriever.py
-- embedder.py로 만든 벡터를 Chroma / FAISS에 저장하고, 질의에 대해 top-k 유사 청크를 검색
-- 폴더 이름 규칙: chroma_db_<model_key>, faiss_db_<model_key> (기존 프로젝트 구조와 동일)
+- chunker.py의 Chunk 리스트를 LangChain Document로 변환해 Chroma/FAISS에 저장
+- get_retriever()로 LangChain 표준 리트리버 객체를 반환 -> rag_chain.py의 LCEL 체인에서 그대로 사용
+
+폴더 이름 규칙: chroma_db_<model_key>, faiss_db_<model_key>
+
+※ 기존 chroma_db_*는 raw chromadb로 이미 만들어져 있어 그대로 재사용됩니다(컬렉션명 kdt_<key> 동일).
+   기존 faiss_db_*는 예전 방식(docstore.pkl)이라 LangChain 포맷(index.pkl)이 아니라서 처음 한 번은
+   다시 임베딩해서 새로 만듭니다(이후부터는 재사용). 예전 docstore.pkl은 이제 안 쓰는 파일이니 지워도 됩니다.
 """
 
 import os
-import pickle
-from dataclasses import dataclass
-from typing import List, Literal, Tuple
+from typing import List, Literal
 
-import numpy as np
-import faiss
 import chromadb
+from langchain_chroma import Chroma
+from langchain_community.vectorstores import FAISS
+from langchain_core.documents import Document
 
 from chunker import Chunk
-from embedder import Embedder
-
-
-@dataclass
-class SearchResult:
-    chunk_id: str
-    source: str
-    page_num: int
-    text: str
-    score: float  # 코사인 유사도(정규화된 임베딩 기준). 높을수록 유사.
+from embedder import get_embedding_model
 
 
 def _db_dir(backend: Literal["chroma", "faiss"], model_key: str, base_dir: str = ".") -> str:
@@ -31,140 +27,107 @@ def _db_dir(backend: Literal["chroma", "faiss"], model_key: str, base_dir: str =
     return os.path.join(base_dir, f"{prefix}_{model_key}")
 
 
-# ---------------------------------------------------------------------------
-# Chroma 백엔드
-# ---------------------------------------------------------------------------
-class ChromaStore:
-    def __init__(self, model_key: str, base_dir: str = "."):
-        self.model_key = model_key
-        self.persist_dir = _db_dir("chroma", model_key, base_dir)
-        self.client = chromadb.PersistentClient(path=self.persist_dir)
-        self.collection = self.client.get_or_create_collection(
-            name=f"kdt_{model_key}",
-            metadata={"hnsw:space": "cosine"},
+def chunks_to_documents(chunks: List[Chunk]) -> List[Document]:
+    return [
+        Document(
+            page_content=c.text,
+            metadata={"source": c.source, "page_num": c.page_num, "chunk_id": c.chunk_id},
         )
-
-    def build(self, chunks: List[Chunk], embeddings: np.ndarray, batch_size: int = 500) -> None:
-        ids = [c.chunk_id for c in chunks]
-        docs = [c.text for c in chunks]
-        metas = [{"source": c.source, "page_num": c.page_num} for c in chunks]
-        vecs = embeddings.tolist()
-
-        for i in range(0, len(ids), batch_size):
-            self.collection.upsert(
-                ids=ids[i : i + batch_size],
-                embeddings=vecs[i : i + batch_size],
-                documents=docs[i : i + batch_size],
-                metadatas=metas[i : i + batch_size],
-            )
-
-    def count(self) -> int:
-        return self.collection.count()
-
-    def search(self, query_embedding: np.ndarray, top_k: int = 5) -> List[SearchResult]:
-        res = self.collection.query(
-            query_embeddings=[query_embedding.tolist()],
-            n_results=top_k,
-        )
-        results = []
-        for i in range(len(res["ids"][0])):
-            distance = res["distances"][0][i]  # cosine space -> distance ≈ 1 - cosine_sim
-            results.append(
-                SearchResult(
-                    chunk_id=res["ids"][0][i],
-                    source=res["metadatas"][0][i]["source"],
-                    page_num=res["metadatas"][0][i]["page_num"],
-                    text=res["documents"][0][i],
-                    score=1 - distance,
-                )
-            )
-        return results
+        for c in chunks
+    ]
 
 
 # ---------------------------------------------------------------------------
-# FAISS 백엔드 (IndexFlatIP + 별도 docstore.pkl)
+# Chroma
 # ---------------------------------------------------------------------------
-class FaissStore:
-    def __init__(self, model_key: str, dim: int, base_dir: str = "."):
-        self.model_key = model_key
-        self.dim = dim
-        self.persist_dir = _db_dir("faiss", model_key, base_dir)
-        os.makedirs(self.persist_dir, exist_ok=True)
-        self.index_path = os.path.join(self.persist_dir, "index.faiss")
-        self.docstore_path = os.path.join(self.persist_dir, "docstore.pkl")
+def build_chroma(model_key: str, chunks: List[Chunk], base_dir: str = ".") -> Chroma:
+    embeddings = get_embedding_model(model_key)
+    persist_dir = _db_dir("chroma", model_key, base_dir)
+    docs = chunks_to_documents(chunks)
+    return Chroma.from_documents(
+        documents=docs,
+        embedding=embeddings,
+        persist_directory=persist_dir,
+        collection_name=f"kdt_{model_key}",
+        collection_metadata={"hnsw:space": "cosine"},
+    )
 
-        if os.path.exists(self.index_path) and os.path.exists(self.docstore_path):
-            self.index = faiss.read_index(self.index_path)
-            with open(self.docstore_path, "rb") as f:
-                self.docstore: List[Chunk] = pickle.load(f)
-        else:
-            self.index = faiss.IndexFlatIP(dim)  # 정규화된 임베딩 -> 내적 = 코사인 유사도
-            self.docstore = []
 
-    def build(self, chunks: List[Chunk], embeddings: np.ndarray) -> None:
-        self.index.add(embeddings.astype("float32"))
-        self.docstore.extend(chunks)
-        self._persist()
+def load_chroma(model_key: str, base_dir: str = ".") -> Chroma:
+    embeddings = get_embedding_model(model_key)
+    persist_dir = _db_dir("chroma", model_key, base_dir)
+    return Chroma(
+        persist_directory=persist_dir,
+        embedding_function=embeddings,
+        collection_name=f"kdt_{model_key}",
+    )
 
-    def _persist(self) -> None:
-        faiss.write_index(self.index, self.index_path)
-        with open(self.docstore_path, "wb") as f:
-            pickle.dump(self.docstore, f)
 
-    def count(self) -> int:
-        return self.index.ntotal
-
-    def search(self, query_embedding: np.ndarray, top_k: int = 5) -> List[SearchResult]:
-        scores, idxs = self.index.search(
-            query_embedding.reshape(1, -1).astype("float32"), top_k
-        )
-        results = []
-        for score, idx in zip(scores[0], idxs[0]):
-            if idx == -1:
-                continue
-            chunk = self.docstore[idx]
-            results.append(
-                SearchResult(
-                    chunk_id=chunk.chunk_id,
-                    source=chunk.source,
-                    page_num=chunk.page_num,
-                    text=chunk.text,
-                    score=float(score),
-                )
-            )
-        return results
+def _chroma_has_data(model_key: str, base_dir: str = ".") -> bool:
+    persist_dir = _db_dir("chroma", model_key, base_dir)
+    if not os.path.exists(os.path.join(persist_dir, "chroma.sqlite3")):
+        return False
+    try:
+        client = chromadb.PersistentClient(path=persist_dir)
+        collection = client.get_or_create_collection(name=f"kdt_{model_key}")
+        return collection.count() > 0
+    except Exception:
+        return False
 
 
 # ---------------------------------------------------------------------------
-# 통합 헬퍼 (evaluate.py / rag_chain.py에서 그대로 가져다 쓰는 용도)
+# FAISS
 # ---------------------------------------------------------------------------
-def build_store(
-    backend: Literal["chroma", "faiss"],
-    model_key: str,
-    chunks: List[Chunk],
-    base_dir: str = ".",
-) -> Tuple[object, Embedder]:
-    """chunks 전체를 임베딩해서 지정한 backend에 저장하고 (store, embedder)를 반환."""
-    embedder = Embedder(model_key)
-    embeddings = embedder.encode_chunks(chunks)
+def build_faiss(model_key: str, chunks: List[Chunk], base_dir: str = ".") -> FAISS:
+    embeddings = get_embedding_model(model_key)
+    persist_dir = _db_dir("faiss", model_key, base_dir)
+    docs = chunks_to_documents(chunks)
+    vectorstore = FAISS.from_documents(docs, embeddings)
+    vectorstore.save_local(persist_dir)
+    return vectorstore
 
+
+def load_faiss(model_key: str, base_dir: str = ".") -> FAISS:
+    embeddings = get_embedding_model(model_key)
+    persist_dir = _db_dir("faiss", model_key, base_dir)
+    return FAISS.load_local(persist_dir, embeddings, allow_dangerous_deserialization=True)
+
+
+def _faiss_has_data(model_key: str, base_dir: str = ".") -> bool:
+    # LangChain FAISS.save_local()이 만드는 파일은 index.faiss + index.pkl.
+    # (예전 코드가 만든 docstore.pkl과는 다른 파일이라 index.pkl 존재 여부로 판단)
+    persist_dir = _db_dir("faiss", model_key, base_dir)
+    return os.path.exists(os.path.join(persist_dir, "index.faiss")) and os.path.exists(
+        os.path.join(persist_dir, "index.pkl")
+    )
+
+
+# ---------------------------------------------------------------------------
+# 통합 헬퍼
+# ---------------------------------------------------------------------------
+def get_or_build_store(
+    backend: Literal["chroma", "faiss"], model_key: str, chunks: List[Chunk], base_dir: str = "."
+):
+    """이미 만들어진 벡터DB가 있으면 재사용하고, 없을 때만 새로 임베딩해서 구축."""
     if backend == "chroma":
-        store = ChromaStore(model_key, base_dir)
+        if _chroma_has_data(model_key, base_dir):
+            print(f"  (기존 chroma_db_{model_key} 재사용)")
+            return load_chroma(model_key, base_dir)
+        return build_chroma(model_key, chunks, base_dir)
     else:
-        store = FaissStore(model_key, embedder.dim, base_dir)
+        if _faiss_has_data(model_key, base_dir):
+            print(f"  (기존 faiss_db_{model_key} 재사용)")
+            return load_faiss(model_key, base_dir)
+        return build_faiss(model_key, chunks, base_dir)
 
-    store.build(chunks, embeddings)
-    return store, embedder
 
-
-def search(store, embedder: Embedder, query: str, top_k: int = 5) -> List[SearchResult]:
-    query_vec = embedder.encode_texts([query], show_progress=False)[0]
-    return store.search(query_vec, top_k=top_k)
+def get_retriever(vectorstore, search_type: str = "similarity", k: int = 5):
+    return vectorstore.as_retriever(search_type=search_type, search_kwargs={"k": k})
 
 
 if __name__ == "__main__":
-    from loader import load_pdf_directory
     from chunker import chunk_pages
+    from loader import load_pdf_directory
 
     pages = load_pdf_directory("data/raw")
     chunks = chunk_pages(pages)
@@ -172,14 +135,12 @@ if __name__ == "__main__":
 
     query = "국민내일배움카드 훈련장려금은 얼마까지 받을 수 있나요?"
 
-    # jhgan / snunlp x chroma / faiss 총 4개 조합을 한 번에 구축 + 검색 비교
     for backend in ("chroma", "faiss"):
         for model_key in ("jhgan", "snunlp"):
             print(f"\n=== {backend} / {model_key} ===")
-            store, embedder = build_store(backend, model_key, chunks)
-            print(f"저장된 벡터 수: {store.count()}")
-
-            results = search(store, embedder, query, top_k=3)
-            for r in results:
-                preview = r.text[:80].replace("\n", " ")
-                print(f"  score={r.score:.4f} [{r.source} p{r.page_num}] {preview}...")
+            store = get_or_build_store(backend, model_key, chunks)
+            retriever = get_retriever(store, k=3)
+            results = retriever.invoke(query)
+            for doc in results:
+                preview = doc.page_content[:80].replace("\n", " ")
+                print(f"  [{doc.metadata['source']} p{doc.metadata['page_num']}] {preview}...")
