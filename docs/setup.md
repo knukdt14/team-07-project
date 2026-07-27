@@ -4,10 +4,10 @@
 
     python --version
 
-- `Python 3.10.x` 또는 `Python 3.11.x`가 나오면 → 이미 준비됨, 바로 1번으로
-- 다른 버전(3.9 이하, 3.12 이상)이거나 명령어 자체가 안 되면 → python.org에서 3.10 또는 3.11 설치
+-  `Python 3.11.x`가 나오면 → 이미 준비됨, 바로 1번으로
+- 다른 버전(3.9 이하, 3.12 이상)이거나 명령어 자체가 안 되면 → 3.11 설치
   - Windows: 설치 시 "Add python.exe to PATH" 체크 필수
-  - 이미 다른 버전(3.12/3.13 등)이 깔려있어도 지울 필요 없음 — Windows는 `py -3.10`, `py -3.11`처럼 버전 지정해서 골라 쓸 수 있음
+  - 이미 다른 버전(3.12/3.13 등)이 깔려있어도 지울 필요 없음 — Windows는 
 
 ## 1. 가상환경 생성 (프로젝트 루트에서)
 
@@ -18,7 +18,7 @@ Windows (cmd/PowerShell), Python 버전이 하나뿐이면:
 
 Windows에서 특정 버전을 지정하고 싶으면:
 
-    py -3.10 -m venv venv
+    py -3.11.9 -m venv venv
     venv\Scripts\activate
 
 macOS/Linux:
@@ -79,8 +79,8 @@ Windows는 각각 공식 설치파일 받아서 설치 후 시스템 PATH 등록
 - python-docx로 텍스트/표 추출, 이미지는 docx 내 media 폴더에서 별도 추출
 
 ## 체크리스트
-- [ ] Python 3.10/3.11 설치 확인 (없으면 python.org에서 설치)
-- [ ] venv 생성 및 활성화
+- [ ] Python 3.11 설치 확인 (없으면 python.org에서 설치)
+- [ ] venv 생성 및 활성화(3.11.9)
 - [ ] requirements.txt 설치 완료
 - [ ] poppler / tesseract 설치 확인
 - [ ] API 키 발급 및 .env 세팅 완료
