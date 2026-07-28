@@ -43,7 +43,7 @@ tiktoken>=0.7.0
 
 # ===== 평가 =====
 bert-score>=0.3.13
-ragas>=0.1.9               # 선택
+ragas>=0.4.0               # faithfulness/context_precision 등. evaluate.py에 vertexai import 우회 패치 있음
 
 # ===== UI =====
 streamlit>=1.37.0
