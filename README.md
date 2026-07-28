@@ -24,56 +24,70 @@ KDT 훈련생들은 출결, 휴가·공가, 훈련장려금, 제적 기준 등 �
 또한 규정집으로 파이프라인을 검증한 뒤에는 다른 자료나 주제로 쉽게 확장할 수 있다는 점도 고려했습니다.
 
 ## 아키텍처
-문서(PDF/MD)
-↓ 텍스트 추출 (loader)
-↓ 청킹 (chunker)
+문서(PDF)
+↓ 텍스트 추출 + OCR 폴백 (loader)
+↓ 조/항/호 경계 기준 청킹 (chunker)
 ↓ 임베딩 생성 (embedder)
-↓ 벡터 DB 저장
+↓ 벡터 DB 저장 (retriever: Chroma / FAISS)
 ↓ 질문 입력 → 유사도 검색 (retriever)
-↓ 검색된 근거 + 질문 → LLM 답변 생성
+↓ 검색된 근거 + 질문 → LLM 답변 생성 (rag_chain, LCEL)
 ↓ 답변 출력
+
 ## 사용 기술
 - 언어: Python 3.11
-- 임베딩 모델: [미정]
-- 벡터 DB: [미정]
-- LLM: [미정]
-- 기타: [Streamlit 등 데모 UI]
+- 문서 처리: PyMuPDF(텍스트 추출) + pytesseract(OCR 폴백, 스캔/이미지 표 대응)
+- 임베딩 모델: jhgan/ko-sroberta-multitask, snunlp/KR-SBERT-V40K-klueNLI-augSTS
+  (비교용으로 MiniLM, BGE-M3도 `embedder.py`에 등록)
+- 벡터 DB: Chroma, FAISS (두 백엔드 비교)
+- LLM: Upstage Solar Pro, Google Gemini, Groq(Llama 3.3 70B / Qwen) — 조합별 비교
+- 평가: BERTScore, LLM-as-judge(Solar 고정), Ragas
+  (faithfulness / answer_relevancy / context_precision / context_recall / factual_correctness)
+- UI: 별도 데모 UI 없이 `evaluate.py` 실행 결과(CSV/표)로 비교·검증하는 방식으로 진행 (팀 결정)
 
 ## 폴더 구조
+```
 team-07-project/
 ├── README.md
 ├── requirements.txt
 ├── .gitignore
 ├── LICENSE
 ├── data/
-│   └── kdt_규정집_masked.pdf     # 개인정보 마스킹본
+│   └── raw/                          # 원본 PDF 6개 (규정집 등)
 ├── src/
-│   ├── loader.py                 # PDF 로드
-│   ├── chunker.py                # 청킹 (chunk_size/overlap 파라미터화)
-│   ├── embedder.py               # 임베딩 모델 로드/비교
-│   ├── retriever.py              # 벡터DB 저장 + 검색
-│   ├── rag_chain.py              # LCEL 체인 (prompt + llm)
-│   ├── evaluate.py               # BERTScore/Ragas 평가
-│   └── main.py                   # Streamlit 앱 진입점
+│   ├── loader.py                     # PDF 로드 + OCR 폴백
+│   ├── chunker.py                    # 조/항/호 경계 기준 청킹
+│   ├── embedder.py                   # 임베딩 모델 로드/비교
+│   ├── retriever.py                  # Chroma/FAISS 벡터DB 저장 + 검색
+│   ├── rag_chain.py                  # LCEL RAG 체인 (prompt + llm)
+│   ├── evaluate.py                   # BERTScore + LLM-judge + Ragas 평가
+│   └── debug_retrieval.py            # 검색 결과 디버깅용 스크립트
 ├── eval/
-│   ├── questions.csv
-│   ├── references.csv
-│   └── results.csv               # 실험 조합별 결과표
-├── notebooks/                    # 조합별 실험용 노트북
-├── docs/
-│   └── setup.md                  # 개발환경(venv) 세팅 안내문
-├── report/
-│   └── report.pdf
-└── slides/
-    └── presentation.pdf
+│   ├── questions.csv                 # 평가 질문/정답셋
+│   ├── results_<데이터셋>_<실험>.csv  # 실험 조합별 결과 (질문별 답변 + 점수)
+│   ├── summary_<데이터셋>.csv / .md   # 실험별 평균 점수 비교표
+│   └── logs/                         # evaluate.py 실행 로그
+├── chroma_db_<임베딩키>/, faiss_db_<임베딩키>/   # 벡터DB 캐시 (재사용, 최초 1회만 임베딩)
+└── docs/
+    └── setup.md                      # 개발환경(venv) 세팅 안내문
+```
 
 ## 실행 방법
 ```bash
 git clone https://github.com/knukdt14/team-07-project
 cd team-07-project
 pip install -r requirements.txt
-python src/main.py
 ```
+`.env` 파일에 API 키 설정 (자세한 내용은 [docs/setup.md](docs/setup.md) 참고):
+```
+UPSTAGE_API_KEY=...
+GOOGLE_API_KEY=...
+GROQ_API_KEY=...
+```
+평가 실행 (임베딩모델 × 벡터DB × LLM 조합별로 RAG 답변 생성 + 채점):
+```bash
+python src/evaluate.py
+```
+결과는 `eval/results_*.csv`(질문별 상세), `eval/summary_*.csv` / `.md`(조합별 평균 비교표)로 저장됩니다.
 
 ## 예시 질문 / 답변
 | 질문 | 답변 |
@@ -84,5 +98,5 @@ python src/main.py
 
 ## 향후 계획
 - [ ] 다른 자료(커리큘럼 안내, 취업 관련 문서 등)로 확장
-- [ ] 답변 정확도 평가(Evaluation) 추가
-- [ ] UI 개선
+- [ ] judge 점수가 낮거나 실험 간 편차가 큰 문항 위주로 사람이 직접 결과 대조(spot-check)
+- [ ] report / 발표 슬라이드 작성
