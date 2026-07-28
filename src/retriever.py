@@ -15,7 +15,9 @@ from typing import List, Literal
 
 import chromadb
 from langchain_chroma import Chroma
+from langchain_community.retrievers import BM25Retriever
 from langchain_community.vectorstores import FAISS
+from langchain_classic.retrievers import EnsembleRetriever
 from langchain_core.documents import Document
 
 from chunker import Chunk
@@ -123,6 +125,20 @@ def get_or_build_store(
 
 def get_retriever(vectorstore, search_type: str = "similarity", k: int = 5):
     return vectorstore.as_retriever(search_type=search_type, search_kwargs={"k": k})
+
+
+def get_hybrid_retriever(vectorstore, chunks: List[Chunk], k: int = 5, dense_weight: float = 0.5):
+    """임베딩(dense) 검색 + BM25(키워드) 검색을 Reciprocal Rank Fusion으로 합친 하이브리드 리트리버.
+    "만 75세 이상" 같이 숫자/고유명사 하나로 정답이 갈리는 질문은, 그 항목이 문서 안에서
+    비슷한 다른 항목들과 섞여 있으면 임베딩 유사도만으로는 순위가 크게 밀리는 문제가 실측으로
+    확인됨 - BM25는 정확한 단어 일치를 보므로 이런 경우를 보완해줌."""
+    dense_retriever = vectorstore.as_retriever(search_kwargs={"k": k})
+    bm25_retriever = BM25Retriever.from_documents(chunks_to_documents(chunks))
+    bm25_retriever.k = k
+    return EnsembleRetriever(
+        retrievers=[dense_retriever, bm25_retriever],
+        weights=[dense_weight, 1 - dense_weight],
+    )
 
 
 if __name__ == "__main__":

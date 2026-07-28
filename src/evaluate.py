@@ -32,7 +32,7 @@ from chunker import chunk_pages
 from embedder import get_embedding_model
 from loader import load_pdf_directory
 from rag_chain import get_llm, get_rag_chain
-from retriever import get_or_build_store, get_retriever
+from retriever import get_hybrid_retriever, get_or_build_store, get_retriever
 
 
 def _patch_ragas_vertexai_import() -> None:
@@ -98,6 +98,11 @@ if USE_RAGAS:
 QUESTIONS_PATH = "eval/questions.csv"
 RESULTS_DIR = "eval"
 TOP_K = 5
+
+# 임베딩(dense) 검색만 쓸지, BM25(키워드) 검색과 결합한 하이브리드로 할지.
+# 특정 숫자/키워드가 질문과 문서에 그대로 겹치는 경우에 도움이 됨 (retriever.py의
+# get_hybrid_retriever 주석 참고). 순수 dense와 비교하려면 꺼서 다시 돌려보면 됨.
+USE_HYBRID_RETRIEVAL = True
 
 # 결과 파일명에 붙는 데이터셋 태그 (questions.csv -> "questions", questions30.csv -> "questions30")
 DATASET_TAG = os.path.splitext(os.path.basename(QUESTIONS_PATH))[0]
@@ -193,7 +198,10 @@ def run_experiment(exp: dict, questions_df: pd.DataFrame, chunks, judge_llm) -> 
     )
 
     store = get_or_build_store(exp["vector_backend"], exp["embed_key"], chunks)
-    retriever = get_retriever(store, k=TOP_K)
+    if USE_HYBRID_RETRIEVAL:
+        retriever = get_hybrid_retriever(store, chunks, k=TOP_K)
+    else:
+        retriever = get_retriever(store, k=TOP_K)
     chain = get_rag_chain(retriever, llm_key=exp["llm_key"])
 
     rows = []
