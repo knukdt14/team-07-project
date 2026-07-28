@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+import time
 import types
 import warnings
 from typing import Dict, List, Optional
@@ -99,6 +100,10 @@ QUESTIONS_PATH = "eval/questions.csv"
 RESULTS_DIR = "eval"
 TOP_K = 5
 
+# 문항 하나 처리(RAG 호출 + judge 호출)할 때마다 이 만큼 쉼. Solar 무료 티어 요청 한도(429)를
+# 여러 실험 연속 실행 시 자주 때려서 도입 - 몇 초 늦어지는 대신 재실행 없이 한 번에 끝남
+API_CALL_DELAY_SECONDS = 2.0
+
 # 임베딩(dense) 검색만 쓸지, BM25(키워드) 검색과 결합한 하이브리드로 할지.
 # 특정 숫자/키워드가 질문과 문서에 그대로 겹치는 경우에 도움이 됨 (retriever.py의
 # get_hybrid_retriever 주석 참고). 순수 dense와 비교하려면 꺼서 다시 돌려보면 됨.
@@ -118,26 +123,38 @@ LIMIT_QUESTIONS: Optional[int] = None
 LLM_KEYS_TO_COMPARE = [
     "solar",
     # "gemini",
-    "groq_llama",
-    "groq_qwen",
+    # "groq_llama",  # 무료 쿼터 소진으로 이번 검증에서 제외
+    # "groq_qwen",   # 무료 쿼터 소진으로 이번 검증에서 제외
     # "hf_open",  # 무료 크레딧 소진 시 주석 처리
 ]
 
-# 비교할 임베딩모델 x 벡터DB 조합. 필요하면 두 번째 줄처럼 추가/주석 처리
+# 비교할 임베딩모델 x 벡터DB 조합. 벡터DB는 faiss로 고정(오늘 실험으로 chroma와 차이
+# 없음을 확인함), 임베딩모델 4개(jhgan/snunlp: 한국어 특화 baseline, minilm: 다국어
+# 경량, bge_m3: 다국어 대형/최신)를 비교
 RETRIEVAL_CONFIGS = [
-    # {"vector_backend": "chroma", "embed_key": "jhgan"},
+    {"vector_backend": "faiss", "embed_key": "jhgan"},
     {"vector_backend": "faiss", "embed_key": "snunlp"},
+    {"vector_backend": "faiss", "embed_key": "minilm"},
+    {"vector_backend": "faiss", "embed_key": "bge_m3"},
+]
+
+# 비교할 프롬프트 톤: rag_chain.PROMPT_STYLES에 등록된 이름 기준.
+# 톤 비교는 끝났으므로 최종 채택한 "service"로 고정
+PROMPT_STYLES_TO_COMPARE = [
+    "service",
 ]
 
 EXPERIMENTS = [
     {
-        "name": f"{rc['vector_backend']}_{rc['embed_key']}_{llm_key}",
+        "name": f"{rc['vector_backend']}_{rc['embed_key']}_{llm_key}_{prompt_style}",
         "vector_backend": rc["vector_backend"],
         "embed_key": rc["embed_key"],
         "llm_key": llm_key,
+        "prompt_style": prompt_style,
     }
     for rc in RETRIEVAL_CONFIGS
     for llm_key in LLM_KEYS_TO_COMPARE
+    for prompt_style in PROMPT_STYLES_TO_COMPARE
 ]
 
 # 환각 테스트 문항 (questions.csv 기준 Question ID=14, "지각 2번" 질문)
@@ -147,13 +164,28 @@ HALLUCINATION_PASS_THRESHOLD = 4  # judge 점수가 이 값 이상이면 "통과
 JUDGE_PROMPT = """당신은 RAG 챗봇의 답변 품질을 평가하는 채점자입니다.
 아래 [질문]에 대한 [정답]과 챗봇의 [생성된 답변]을 비교해서 0~5점으로 채점하세요.
 
-채점 기준:
-- 5점: 정답의 핵심 내용을 정확히 포함하고 사실관계가 틀리지 않음
-- 3~4점: 핵심은 맞지만 일부 수치/조건이 부정확하거나 불완전함
-- 1~2점: 관련은 있으나 핵심 내용이 틀리거나 근거 없이 추측함(할루시네이션)
-- 0점: 완전히 틀렸거나 질문과 무관한 답변
-- 정답이 "규정에 명시가 없다"는 취지인데 답변도 같은 취지로 "확인할 수 없다"고 정확히
-  답했다면 5점을 주세요 (모른다고 답하는 것 자체가 정답인 경우입니다).
+채점 순서 (반드시 이 순서로 판단하세요):
+
+1단계 - 먼저 [정답]의 성격을 확인하세요:
+  (a) [정답]이 "~규정이 없다/명시되지 않았다/해당 사항 없음" 등 **부재 자체가 정답인 경우**
+  (b) [정답]이 숫자·기간·조건·절차 등 **구체적인 사실을 담고 있는 경우**
+
+2단계 - [정답]이 (b)(구체적 사실)인데 [생성된 답변]이 "찾을 수 없습니다/확인할 수 없습니다/
+  문의하세요" 등으로 답했다면, 표현이 아무리 정중하거나 그럴듯해도 **예외 없이 0점**입니다.
+  "모른다고 답하는 게 정답인 경우"는 오직 (a)일 때만 해당하며, (b)에서 모른다고 하는 것은
+  명백한 오답입니다. 이 구분을 헷갈리지 마세요.
+
+3단계 - 위 경우가 아니면 아래 기준으로 채점:
+- 5점: 정답의 핵심 사실(숫자/조건/절차 등)을 정확히 포함함. 답변이 장황하거나 부가 설명이
+  많아도 핵심 사실이 명확히 포함되어 있으면 감점하지 마세요 (문장 유사도가 아니라 핵심
+  사실의 포함 여부로 판단).
+- 3~4점: 핵심 방향은 맞지만 수치/조건 일부가 다르거나, 정답의 일부만 포함해 불완전함
+- 1~2점: 질문과는 관련 있으나 핵심 내용이 명백히 틀렸거나 근거 없이 추측함(할루시네이션)
+- 0점: 완전히 틀렸거나 질문과 무관하거나, 2단계에 해당하는 경우
+
+예시 (2단계 적용): 정답 = "만 75세 이상인 사람은 지원하지 않습니다." / 생성된 답변 = "지원제외
+연령 기준을 확인할 수 없습니다. 문의하시기 바랍니다." -> 정답이 구체적 사실(75세)을 담고
+있으므로 0점. ("정답과 같은 취지로 확인할 수 없다고 답했다"는 이유로 5점을 주면 안 됨)
 
 [질문]
 {question}
@@ -184,17 +216,24 @@ def parse_judge_response(raw: str) -> Dict:
 
 def judge_answer(judge_llm, question: str, ground_truth: str, rag_answer: str) -> Dict:
     prompt = JUDGE_PROMPT.format(question=question, ground_truth=ground_truth, rag_answer=rag_answer)
-    try:
-        raw = judge_llm.invoke(prompt).content
-        return parse_judge_response(raw)
-    except Exception as e:
-        return {"score": None, "reason": f"[judge 호출 실패] {e}"}
+    # 429(rate limit)는 대개 몇 초 안에 풀리므로, 한 번 더 쉬었다 재시도해서
+    # 실험 전체를 다시 돌려야 하는 상황을 줄임
+    for attempt in range(2):
+        try:
+            raw = judge_llm.invoke(prompt).content
+            return parse_judge_response(raw)
+        except Exception as e:
+            if attempt == 0 and "429" in str(e):
+                time.sleep(10)
+                continue
+            return {"score": None, "reason": f"[judge 호출 실패] {e}"}
 
 
 def run_experiment(exp: dict, questions_df: pd.DataFrame, chunks, judge_llm) -> pd.DataFrame:
     print(
         f"\n{'=' * 60}\n실험: {exp['name']}  "
-        f"(임베딩={exp['embed_key']}, 벡터DB={exp['vector_backend']}, LLM={exp['llm_key']})\n{'=' * 60}"
+        f"(임베딩={exp['embed_key']}, 벡터DB={exp['vector_backend']}, LLM={exp['llm_key']}, "
+        f"프롬프트={exp['prompt_style']})\n{'=' * 60}"
     )
 
     store = get_or_build_store(exp["vector_backend"], exp["embed_key"], chunks)
@@ -202,7 +241,7 @@ def run_experiment(exp: dict, questions_df: pd.DataFrame, chunks, judge_llm) -> 
         retriever = get_hybrid_retriever(store, chunks, k=TOP_K)
     else:
         retriever = get_retriever(store, k=TOP_K)
-    chain = get_rag_chain(retriever, llm_key=exp["llm_key"])
+    chain = get_rag_chain(retriever, llm_key=exp["llm_key"], prompt_style=exp["prompt_style"])
 
     rows = []
     contexts_by_row: List[List[str]] = []
@@ -222,6 +261,7 @@ def run_experiment(exp: dict, questions_df: pd.DataFrame, chunks, judge_llm) -> 
             rag_answer = f"[RAG 호출 실패] {e}"
 
         judged = judge_answer(judge_llm, question, ground_truth, rag_answer)
+        time.sleep(API_CALL_DELAY_SECONDS)
 
         rows.append(
             {
@@ -295,7 +335,7 @@ def print_summary(summary_df: pd.DataFrame) -> None:
     print("\n" + "=" * 82)
     print("실험 결과 요약 (점수는 전부 높을수록 좋음)")
     print("=" * 82)
-    header = f"{'실험':<22}{'임베딩':<10}{'벡터DB':<8}{'LLM':<10}{'BERTScore':>11}{'Judge평균':>11}"
+    header = f"{'실험':<28}{'임베딩':<10}{'벡터DB':<8}{'LLM':<10}{'프롬프트':<10}{'BERTScore':>11}{'Judge평균':>11}"
     header += "".join(f"{c.replace('평균_ragas_', ''):>16}" for c in ragas_cols)
     header += f"{'환각테스트':>10}"
     print(header)
@@ -303,7 +343,7 @@ def print_summary(summary_df: pd.DataFrame) -> None:
     for _, r in summary_df.iterrows():
         halluc = "통과" if r["환각테스트_통과"] else "미통과"
         line = (
-            f"{r['실험']:<22}{r['임베딩']:<10}{r['벡터DB']:<8}{r['LLM']:<10}"
+            f"{r['실험']:<28}{r['임베딩']:<10}{r['벡터DB']:<8}{r['LLM']:<10}{r['프롬프트']:<10}"
             f"{r['평균_BERTScore_F1']:>11.4f}{r['평균_LLM평가점수']:>11.2f}"
         )
         line += "".join(f"{r[c]:>16.4f}" if pd.notna(r[c]) else f"{'N/A':>16}" for c in ragas_cols)
@@ -344,6 +384,7 @@ def main():
             "임베딩": exp["embed_key"],
             "벡터DB": exp["vector_backend"],
             "LLM": exp["llm_key"],
+            "프롬프트": exp["prompt_style"],
             "평균_BERTScore_F1": result_df["BERTScore_F1"].mean(),
             "평균_LLM평가점수": result_df["LLM 평가 점수"].mean(skipna=True),
             "환각테스트_통과": halluc_pass,
@@ -364,15 +405,15 @@ def main():
     ragas_cols = [c for c in summary_df.columns if c.startswith("평균_ragas_")]
     with open(summary_md_path, "w", encoding="utf-8") as f:
         ragas_headers = "".join(f" {c.replace('평균_ragas_', 'ragas_')} |" for c in ragas_cols)
-        f.write(f"| 실험 | 임베딩 | 벡터DB | LLM | 평균 BERTScore(F1) | 평균 Judge점수 |{ragas_headers} 환각테스트 |\n")
-        f.write("|---|---|---|---|---|---|" + "---|" * len(ragas_cols) + "---|\n")
+        f.write(f"| 실험 | 임베딩 | 벡터DB | LLM | 프롬프트 | 평균 BERTScore(F1) | 평균 Judge점수 |{ragas_headers} 환각테스트 |\n")
+        f.write("|---|---|---|---|---|---|---|" + "---|" * len(ragas_cols) + "---|\n")
         for _, r in summary_df.iterrows():
             halluc = "통과" if r["환각테스트_통과"] else "미통과"
             ragas_cells = "".join(
                 f" {r[c]:.4f} |" if pd.notna(r[c]) else " N/A |" for c in ragas_cols
             )
             f.write(
-                f"| {r['실험']} | {r['임베딩']} | {r['벡터DB']} | {r['LLM']} "
+                f"| {r['실험']} | {r['임베딩']} | {r['벡터DB']} | {r['LLM']} | {r['프롬프트']} "
                 f"| {r['평균_BERTScore_F1']:.4f} | {r['평균_LLM평가점수']:.2f} |{ragas_cells} {halluc} |\n"
             )
 
