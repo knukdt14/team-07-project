@@ -1,7 +1,7 @@
 # Part 3 — 하원준 발표 초안 (11~16번 슬라이드)
 
-> 오늘 실제로 실행하고 검증한 결과를 바탕으로 작성. 굵게 표시된 수치는 전부 `eval/results_questions_*.csv`,
-> `eval/summary_questions.csv`에서 그대로 가져온 실측값 (지어낸 숫자 없음). 아직 안 돌린 항목은 "진행 예정"으로 표시.
+> 오늘 실제로 실행하고 검증한 결과를 바탕으로 작성. 굵게 표시된 수치는 전부 `eval/embedding_comparison/results_questions_*.csv`,
+> `eval/embedding_comparison/summary_questions.csv`에서 그대로 가져온 실측값 (지어낸 숫자 없음). 아직 안 돌린 항목은 "진행 예정"으로 표시.
 
 ---
 
@@ -60,7 +60,7 @@
 
 ## 15. 시각화 — 조합별 비교
 
-- 전체 실험 결과(`eval/results_questions_*.csv`, `summary_questions.csv`)를 그래프로 정리
+- 전체 실험 결과(`eval/embedding_comparison/results_questions_*.csv`, `summary_questions.csv`)를 그래프로 정리
 - 구성 예시 (슬라이드 1~2장, 보기 쉽게):
   - 임베딩모델 4종 × BERTScore/Judge 막대그래프
   - LLM 3종 비교 막대그래프
