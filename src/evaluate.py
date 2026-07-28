@@ -59,7 +59,7 @@ def _patch_ragas_vertexai_import() -> None:
 
 # 이번 실행에서 Ragas 지표를 함께 계산할지 여부. Ragas 지표 하나당 LLM 호출이 추가로
 # 발생해서(judge_llm 재사용) 시간/쿼터가 꽤 늘어나므로, 빠른 반복 테스트 중에는 꺼두는 게 좋음.
-USE_RAGAS = True
+USE_RAGAS = False
 
 # 계산할 Ragas 지표: 리스트에 넣었다 뺐다 하면 됨 (RAGAS_METRIC_FACTORIES에 등록된 이름 기준)
 RAGAS_METRICS_TO_USE = [
@@ -120,8 +120,8 @@ LLM_KEYS_TO_COMPARE = [
 
 # 비교할 임베딩모델 x 벡터DB 조합. 필요하면 두 번째 줄처럼 추가/주석 처리
 RETRIEVAL_CONFIGS = [
-    {"vector_backend": "chroma", "embed_key": "jhgan"},
-    # {"vector_backend": "faiss", "embed_key": "snunlp"},
+    # {"vector_backend": "chroma", "embed_key": "jhgan"},
+    {"vector_backend": "faiss", "embed_key": "snunlp"},
 ]
 
 EXPERIMENTS = [
