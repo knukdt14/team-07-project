@@ -24,7 +24,7 @@ def format_docs(docs) -> str:
     return "\n\n".join(doc.page_content for doc in docs)
 
 
-PROMPT = ChatPromptTemplate.from_template(
+PROMPT_DEFAULT = ChatPromptTemplate.from_template(
     """
 당신은 KDT 훈련생들을 위한 전문적이고 친절한 행정 도우미 챗봇입니다.
 아래 제공된 [문맥(Context)]만을 바탕으로 훈련생의 [질문]에 답변해 주세요.
@@ -40,6 +40,34 @@ PROMPT = ChatPromptTemplate.from_template(
 [답변]
 """
 )
+
+# 서비스형(실제 생성형 AI 어시스턴트) 톤 실험용 프롬프트. 근거 규칙(문맥 밖 추측 금지,
+# 한국어만)은 PROMPT_DEFAULT와 동일하게 유지하고, 페르소나/말투만 바꿔서 "장문형 답변의
+# 점수가 낮은 게 내용 문제인지 어투 문제인지"를 비교할 수 있게 함.
+# 이모티콘/과장된 감탄사 없이, ChatGPT류 어시스턴트처럼 핵심을 먼저 간결하게 답하는 톤으로 조정.
+PROMPT_SERVICE = ChatPromptTemplate.from_template(
+    """
+당신은 KDT 훈련생들을 돕는 AI 어시스턴트입니다. 요즘 생성형 AI 챗봇들이 답변하는 것처럼,
+정확하고 간결한 문장으로 답변해 주세요.
+
+답변 원칙:
+- 아래 [문맥(Context)]에 있는 내용만 근거로 답변하세요. 문맥에 없는 내용은 절대 추측하거나
+  지어내지 말고, "제공된 규정에서는 해당 내용을 찾을 수 없습니다."라고 답변하세요.
+- 핵심 답변을 한두 문장으로 먼저 명확히 제시하고, 필요하면 근거 조항을 짧게 덧붙이세요.
+  불필요하게 길게 늘어놓거나, 이모티콘·과도한 감탄사·장식적인 말투는 쓰지 마세요.
+- 답변은 반드시 한국어로만 작성하고, 다른 언어(중국어, 영어 등)를 절대 섞지 마세요.
+
+[문맥]
+{context}
+
+[질문]
+{question}
+
+[답변]
+"""
+)
+
+PROMPT_STYLES = {"default": PROMPT_DEFAULT, "service": PROMPT_SERVICE}
 
 # Groq에서 지금 서빙 중인 모델은 계속 바뀌므로, 404/decommissioned 에러가 나면
 # console.groq.com/docs/models 에서 현재 목록을 확인하고 .env의 GROQ_*_MODEL로 덮어쓰면 됨
@@ -95,13 +123,14 @@ def get_llm(llm_key: str = "gemini"):
     )
 
 
-def get_rag_chain(retriever, llm_key: str = "gemini"):
-    print(f"\n[RAG Chain] LLM 로드 중... (llm_key={llm_key})")
+def get_rag_chain(retriever, llm_key: str = "gemini", prompt_style: str = "default"):
+    print(f"\n[RAG Chain] LLM 로드 중... (llm_key={llm_key}, prompt_style={prompt_style})")
     llm = get_llm(llm_key)
+    prompt = PROMPT_STYLES[prompt_style]
 
     rag_chain = (
         {"context": retriever | format_docs, "question": RunnablePassthrough()}
-        | PROMPT
+        | prompt
         | llm
         | StrOutputParser()
     )

@@ -1,0 +1,2 @@
+﻿실험,임베딩,벡터DB,LLM,프롬프트,평균_BERTScore_F1,평균_LLM평가점수,환각테스트_통과
+faiss_minilm_solar_service,minilm,faiss,solar,service,0.6048760791619618,4.333333333333333,True
