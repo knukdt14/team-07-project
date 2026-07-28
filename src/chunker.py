@@ -16,7 +16,7 @@ CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 150
 
 # 조/항/호 경계 패턴: "제15조(", "제15조의2(", "①"~"⑬", "1. " 같은 표시 앞에서 자름
-SPLIT_PATTERN = re.compile(r"(?=\n(?:제\d+조(?:의\d+)?\(|[①-⑬]|\d+\.\s))")
+SPLIT_PATTERN = re.compile(r"(?=\n(?:제\d+조(?:의\d+)?\(|\[표:|[①-⑬]|\d+\.\s))")
 
 
 @dataclass
@@ -52,14 +52,12 @@ def _pack_segments(
     segments: List[str], full_text: str, char_to_page: List[int],
     source: str, chunk_size: int, overlap: int,
 ) -> List[Chunk]:
-    """세그먼트들을 chunk_size를 넘지 않는 선에서 순서대로 채워 넣음.
-    세그먼트 하나가 chunk_size보다 크면(예: 큰 표) 그 세그먼트만 별도 청크로 둠."""
     chunks = []
     chunk_counter = 0
-
     current_text = ""
-    current_start_offset = 0  # full_text 내에서 현재 청크가 시작하는 위치 (page_num 계산용)
-    cursor = 0  # full_text 내 진행 위치 (세그먼트 오프셋 추적용)
+    current_start_offset = 0
+    cursor = 0
+    in_table_block = False  # 추가
 
     def flush(text: str, start_offset: int):
         nonlocal chunk_counter
@@ -68,9 +66,7 @@ def _pack_segments(
         page_num = char_to_page[start_offset] if start_offset < len(char_to_page) else char_to_page[-1]
         chunks.append(Chunk(
             chunk_id=f"{source}_c{chunk_counter}",
-            source=source,
-            page_num=page_num,
-            text=text.strip(),
+            source=source, page_num=page_num, text=text.strip(),
         ))
         chunk_counter += 1
 
@@ -80,14 +76,28 @@ def _pack_segments(
             seg_offset = cursor
         cursor = seg_offset + len(seg)
 
+        if seg.lstrip().startswith("[표:"):
+            flush(current_text, current_start_offset)
+            current_text = seg
+            current_start_offset = seg_offset
+            in_table_block = True
+            continue
+
+        if in_table_block:
+            if re.match(r"제\d+조(?:의\d+)?\(", seg.lstrip()):
+                flush(current_text, current_start_offset)
+                current_text = seg
+                current_start_offset = seg_offset
+                in_table_block = False
+            else:
+                current_text += seg
+            continue
+
         if not current_text:
             current_start_offset = seg_offset
 
-        # 지금 세그먼트를 더하면 너무 길어지는 경우 -> 지금까지 쌓인 걸 먼저 청크로 내보냄
         if current_text and len(current_text) + len(seg) > chunk_size:
             flush(current_text, current_start_offset)
-
-            # overlap: 방금 청크의 마지막 부분(overlap 길이만큼)을 다음 청크 앞에 이어 붙임
             tail = current_text[-overlap:] if overlap > 0 else ""
             current_text = tail + seg
             current_start_offset = seg_offset
