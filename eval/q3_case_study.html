@@ -1,0 +1,156 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Q3 케이스 스터디 — 임베딩모델 비교</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-1: #fcfcfb; --page: #f9f9f7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #898781;
+    --grid: #e1e0d9; --border: rgba(11,11,11,0.10);
+    --slot-blue: #2a78d6; --slot-orange: #eb6834; --slot-aqua: #1baf7a; --slot-yellow: #eda100;
+    --good: #0ca30c; --warning: #fab219; --critical: #d03b3b;
+    --good-bg: rgba(12,163,12,0.09); --critical-bg: rgba(208,59,59,0.09);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark; --surface-1: #1a1a19; --page: #0d0d0d;
+      --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #898781;
+      --grid: #2c2c2a; --border: rgba(255,255,255,0.10);
+      --slot-blue: #3987e5; --slot-orange: #d95926; --slot-aqua: #199e70; --slot-yellow: #c98500;
+      --good: #33c733; --critical: #e46060;
+      --good-bg: rgba(51,199,51,0.12); --critical-bg: rgba(228,96,96,0.12);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark; --surface-1: #1a1a19; --page: #0d0d0d;
+    --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --border: rgba(255,255,255,0.10);
+    --slot-blue: #3987e5; --slot-orange: #d95926; --slot-aqua: #199e70; --slot-yellow: #c98500;
+    --good: #33c733; --critical: #e46060;
+    --good-bg: rgba(51,199,51,0.12); --critical-bg: rgba(228,96,96,0.12);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text-primary);
+         font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.55; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 26px; }
+
+  .qcard { background: linear-gradient(135deg, var(--slot-blue), var(--slot-aqua));
+           border-radius: 16px; padding: 24px 26px; color: #fff; margin-bottom: 28px; }
+  .qcard .tag { font-size: 12px; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.05em; }
+  .qcard .q { font-size: 18px; font-weight: 700; margin: 8px 0 14px; }
+  .qcard .a-row { display: flex; gap: 10px; font-size: 14px; }
+  .qcard .a-row .k { opacity: 0.85; white-space: nowrap; }
+  .qcard .src { margin-top: 10px; font-size: 11.5px; opacity: 0.75; }
+
+  section { margin-bottom: 34px; }
+  h2 { font-size: 15px; margin: 0 0 14px; }
+
+  .grid4 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+  @media (max-width: 720px) { .grid4 { grid-template-columns: 1fr; } }
+  .mcard { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+           padding: 16px 18px; position: relative; }
+  .mcard.pass { border-left: 3px solid var(--good); }
+  .mcard.fail { border-left: 3px solid var(--critical); }
+  .mcard .mhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .mcard .mname { font-weight: 700; font-size: 14px; }
+  .badge { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
+  .badge.pass { background: var(--good-bg); color: var(--good); }
+  .badge.fail { background: var(--critical-bg); color: var(--critical); }
+  .mcard .ans { font-size: 12.5px; color: var(--text-secondary); margin: 6px 0 8px; white-space: pre-line; }
+  .mcard .reason { font-size: 11.5px; color: var(--text-muted); border-top: 1px dashed var(--border); padding-top: 8px; }
+
+  .stat-row { display: flex; gap: 14px; flex-wrap: wrap; }
+  .stat { flex: 1 1 200px; background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+          padding: 18px 20px; text-align: center; }
+  .stat .v { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .stat .v.good { color: var(--good); }
+  .stat .v.critical { color: var(--critical); }
+  .stat .k { font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+  .stat .kk { font-size: 10.5px; color: var(--text-muted); margin-top: 2px; }
+
+  .insight { background: color-mix(in srgb, var(--slot-blue) 8%, transparent);
+             border-left: 3px solid var(--slot-blue); padding: 14px 18px;
+             border-radius: 0 10px 10px 0; font-size: 13.5px; color: var(--text-secondary); }
+  .insight b { color: var(--text-primary); }
+  .insight ul { margin: 8px 0 0; padding-left: 20px; }
+  .insight li { margin-bottom: 4px; }
+
+  .conclusion { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px;
+                padding: 20px 24px; font-size: 14px; }
+  .conclusion b { color: var(--slot-blue); }
+</style>
+<div class="wrap">
+  <h1>Q3 케이스 스터디 — 왜 임베딩 모델마다 정답/오답이 갈렸나</h1>
+  <p class="sub">임베딩모델 비교 실험(벡터DB=FAISS, LLM=Solar, 프롬프트=service 고정) 중 결과가 가장 뚜렷하게 갈린 문항을 실측 데이터로 추적</p>
+
+  <div class="qcard">
+    <div class="tag">Question 3</div>
+    <div class="q">국민내일배움카드 발급을 신청할 수 없는 '지원제외' 연령 기준은 어떻게 되나요?</div>
+    <div class="a-row"><span class="k">정답</span><span>만 75세 이상인 사람은 훈련비 등을 지원하지 아니합니다.</span></div>
+    <div class="src">출처: 국민내일배움카드 운영규정.pdf 제4조제2항제2호</div>
+  </div>
+
+  <section>
+    <h2>임베딩모델 4종 — RAG 답변 비교</h2>
+    <div class="grid4">
+      <div class="mcard pass">
+        <div class="mhead"><span class="mname">jhgan/ko-sroberta-multitask</span><span class="badge pass">정답 (5/5)</span></div>
+        <div class="ans">"국민내일배움카드 발급 신청이 불가능한 연령 기준은 만 75세 이상입니다. 근거: ②항에 따라 만 75세 이상인 사람은 계좌 신청 및 발급이 금지됩니다."</div>
+        <div class="reason">사유: 핵심 사실(만 75세 이상)을 정확히 포함, 근거·추가 설명까지 명확히 제시</div>
+      </div>
+      <div class="mcard pass">
+        <div class="mhead"><span class="mname">BAAI/bge-m3</span><span class="badge pass">정답 (5/5)</span></div>
+        <div class="ans">"지원제외 연령 기준: 1. 만 75세 이상인 사람(제7조제1항제2호) 2. 초·중등교육법 재학생... 이에 따라 만 75세 이상인 경우 지원제외 대상입니다."</div>
+        <div class="reason">사유: 핵심 사실을 정확히 포함하고 근거 조항·추가 지원제외 대상까지 구체적으로 명시</div>
+      </div>
+      <div class="mcard fail">
+        <div class="mhead"><span class="mname">snunlp/KR-SBERT</span><span class="badge fail">오답 (0/5)</span></div>
+        <div class="ans">"제공된 규정에서는 '지원제외' 연령 기준에 대한 내용을 찾을 수 없습니다. 따라서 해당 정보는 확인할 수 없습니다."</div>
+        <div class="reason">사유: 정답이 구체적 사실(만 75세)을 담고 있는데 '찾을 수 없음'으로 응답 → 0점</div>
+      </div>
+      <div class="mcard fail">
+        <div class="mhead"><span class="mname">multilingual-MiniLM</span><span class="badge fail">오답 (0/5)</span></div>
+        <div class="ans">"국민내일배움카드 관련 규정에서는 연령 기준을 직접 명시한 내용을 찾을 수 없습니다. (다른 법률의 15~64세 요건을 참고 언급하며 혼동)"</div>
+        <div class="reason">사유: '지원제외 연령 기준을 찾을 수 없다'고 잘못 응답 → 0점</div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>왜 갈렸나 — 실제 검색 순위(rank) 실측</h2>
+    <div class="stat-row">
+      <div class="stat">
+        <div class="v">16위</div>
+        <div class="k">BM25(키워드 검색) 순위</div>
+        <div class="kk">임베딩모델과 무관하게 동일</div>
+      </div>
+      <div class="stat">
+        <div class="v good">4위</div>
+        <div class="k">bge-m3 dense 검색 순위</div>
+        <div class="kk">Top-5 안에 들어 정답 도출 성공</div>
+      </div>
+      <div class="stat">
+        <div class="v critical">195위</div>
+        <div class="k">snunlp dense 검색 순위</div>
+        <div class="kk">Top-5는커녕 후보에서 완전히 탈락</div>
+      </div>
+    </div>
+    <div class="insight" style="margin-top:16px">
+      <b>핵심 원인:</b> 정답이 담긴 문단은 BM25로는 16위라 하이브리드 검색으로도 못 건져올 순위였음. 관건은 dense(임베딩) 검색이었는데,
+      <ul>
+        <li><b>bge-m3</b>는 같은 문단을 <b>4위</b>로 평가해 Top-5 후보에 포함 → 정답 도출</li>
+        <li><b>snunlp</b>는 같은 문단을 <b>195위</b>로 평가해 완전히 후보에서 배제 → "찾을 수 없음" 오답</li>
+      </ul>
+    </div>
+  </section>
+
+  <section>
+    <div class="conclusion">
+      <b>결론:</b> jhgan/snunlp/minilm은 문장 유사도(STS/NLI) 과제로 학습된 모델인 반면, <b>bge-m3는 애초에 "질문→문단 검색(query-passage retrieval)"을
+      위해 대규모로 학습된 검색 특화 모델</b>이라, 여러 주제가 섞인 긴 규정 문단 속에서도 질문과 실제로 관련된 부분을 훨씬 정확히 짚어냄.
+      이 차이가 Q3 하나만이 아니라 임베딩모델 비교 전체에서 bge-m3가 15/15 만점을 받은 근본 원인.
+    </div>
+  </section>
+</div>

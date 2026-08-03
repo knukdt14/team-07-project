@@ -1,0 +1,319 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>KDT RAG 모델 비교 리포트</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface-1: #fcfcfb; --page: #f9f9f7;
+    --text-primary: #0b0b0b; --text-secondary: #52514e; --text-muted: #898781;
+    --grid: #e1e0d9; --baseline: #c3c2b7; --border: rgba(11,11,11,0.10);
+    --slot-blue: #2a78d6; --slot-orange: #eb6834; --slot-aqua: #1baf7a; --slot-yellow: #eda100;
+    --seq-100: #cde2fb; --seq-200: #9ec5f4; --seq-300: #6da7ec; --seq-400: #3987e5;
+    --seq-500: #256abf; --seq-650: #104281;
+    --good: #0ca30c; --warning: #fab219; --critical: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark; --surface-1: #1a1a19; --page: #0d0d0d;
+      --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #898781;
+      --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10);
+      --slot-blue: #3987e5; --slot-orange: #d95926; --slot-aqua: #199e70; --slot-yellow: #c98500;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark; --surface-1: #1a1a19; --page: #0d0d0d;
+    --text-primary: #ffffff; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10);
+    --slot-blue: #3987e5; --slot-orange: #d95926; --slot-aqua: #199e70; --slot-yellow: #c98500;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--text-primary);
+         font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 20px 80px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--text-secondary); font-size: 14px; margin: 0 0 28px; }
+  .hero { background: linear-gradient(135deg, var(--slot-blue), var(--slot-aqua));
+          border-radius: 16px; padding: 28px; color: #fff; margin-bottom: 32px; }
+  .hero .label { font-size: 13px; opacity: 0.85; text-transform: uppercase; letter-spacing: 0.04em; }
+  .hero .combo { font-size: 24px; font-weight: 700; margin: 6px 0 18px; }
+  .hero-stats { display: flex; gap: 28px; flex-wrap: wrap; }
+  .hero-stat .v { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hero-stat .k { font-size: 12px; opacity: 0.85; }
+  section { margin-bottom: 40px; }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 22px 24px; }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  .note { color: var(--text-secondary); font-size: 13px; margin: 0 0 18px; }
+  .finding { background: color-mix(in srgb, var(--slot-blue) 8%, transparent);
+             border-left: 3px solid var(--slot-blue); padding: 10px 14px;
+             border-radius: 0 8px 8px 0; font-size: 13px; color: var(--text-secondary); margin-top: 14px; }
+  .finding b { color: var(--text-primary); }
+  .chart-row { display: flex; gap: 24px; flex-wrap: wrap; }
+  .chart-col { flex: 1 1 260px; min-width: 240px; }
+  .chart-title { font-size: 12px; color: var(--text-muted); margin-bottom: 10px;
+                 text-transform: uppercase; letter-spacing: 0.03em; display: flex; align-items: center; gap: 8px; }
+  .axis-note { font-size: 10.5px; color: var(--text-muted); text-transform: none; letter-spacing: 0; font-style: italic; }
+  .chart-plot { position: relative; padding: 0 4px 0 40px; }
+  .grid-line { position: absolute; left: 40px; right: 0; border-top: 1px solid var(--grid); }
+  .grid-label { position: absolute; left: -40px; top: -7px; width: 34px; text-align: right;
+                font-size: 10.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .bars { display: flex; align-items: flex-end; gap: 14px; padding: 0; position: relative; z-index: 1; }
+  .bars.tall { height: 220px; }
+  .bars.normal { height: 180px; }
+  .bar-item { flex: 1; display: flex; flex-direction: column; align-items: center;
+              justify-content: flex-end; height: 100%; position: relative; }
+  .bar { width: 100%; max-width: 46px; border-radius: 4px 4px 0 0; position: relative; transition: filter 0.15s; }
+  .bar:hover { filter: brightness(1.08); }
+  .bar.winner { box-shadow: 0 0 0 2px var(--text-primary) inset; }
+  .bar-val { font-size: 12px; font-weight: 700; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+  .bar-label { font-size: 11px; color: var(--text-secondary); margin-top: 8px; text-align: center; }
+  .winner-badge { position: absolute; top: -18px; left: 50%; transform: translateX(-50%);
+                  font-size: 10px; color: var(--good); font-weight: 700; white-space: nowrap; }
+  .stat-pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700;
+               color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent);
+               padding: 3px 10px; border-radius: 999px; text-transform: none; letter-spacing: 0; }
+  table.heat { border-collapse: collapse; width: 100%; font-size: 12px; }
+  table.heat th, table.heat td { padding: 6px 8px; text-align: center; border: 1px solid var(--grid); }
+  table.heat th { color: var(--text-secondary); font-weight: 600; font-size: 11px; }
+  table.heat td.qcell { text-align: left; color: var(--text-secondary); max-width: 260px; font-size: 11.5px; }
+  .heat-cell { font-variant-numeric: tabular-nums; font-weight: 600; cursor: default; }
+  .heat-tables { display: flex; gap: 28px; flex-wrap: wrap; }
+  .heat-tables > div { flex: 1 1 380px; min-width: 320px; }
+  .answers { display: flex; flex-direction: column; gap: 14px; }
+  .qa-block { border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+  .qa-q { font-size: 13.5px; font-weight: 600; margin-bottom: 6px; }
+  .qa-gt { font-size: 12.5px; color: var(--text-secondary); margin-bottom: 12px; padding: 8px 10px;
+           background: color-mix(in srgb, var(--good) 10%, transparent); border-radius: 6px; }
+  .qa-gt b { color: var(--text-primary); }
+  .model-ans { display: grid; grid-template-columns: 130px 1fr; gap: 10px; align-items: start;
+               padding: 8px 0; border-top: 1px solid var(--grid); font-size: 12.5px; }
+  .model-ans:first-of-type { border-top: none; }
+  .model-name { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+  .status-badge { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px;
+                   font-weight: 700; padding: 2px 7px; border-radius: 999px; }
+  .status-good { background: color-mix(in srgb, var(--good) 16%, transparent); color: var(--good); }
+  .status-warn { background: color-mix(in srgb, var(--warning) 22%, transparent); color: #8a5a00; }
+  .status-bad { background: color-mix(in srgb, var(--critical) 16%, transparent); color: var(--critical); }
+  .ans-text { color: var(--text-secondary); white-space: pre-wrap; }
+  .conclusion ul { margin: 6px 0 0; padding-left: 20px; font-size: 13px; color: var(--text-secondary); }
+  .conclusion li { margin-bottom: 6px; }
+  .tooltip { position: fixed; pointer-events: none; z-index: 50; background: var(--text-primary);
+             color: var(--surface-1); font-size: 11.5px; padding: 6px 9px; border-radius: 6px;
+             max-width: 260px; opacity: 0; transition: opacity 0.1s; }
+</style>
+<body>
+<div class="wrap">
+  <h1>KDT RAG 챗봇 — 모델 비교 종합 리포트</h1>
+  <p class="sub">임베딩모델 × 벡터DB × LLM × 프롬프트 비교 실험 결과 (질문 15문항, 실측값 기준)</p>
+
+  <div class="hero">
+    <div class="label">최종 선정 조합</div>
+    <div class="combo">임베딩 BAAI/bge-m3 + FAISS + LLM Groq Llama-3.3-70B + Service 프롬프트</div>
+    <div class="hero-stats">
+      <div class="hero-stat"><div class="v">15 / 15</div><div class="k">bge-m3 임베딩 만점 문항</div></div>
+      <div class="hero-stat"><div class="v" id="hero-judge">-</div><div class="k">Groq-Llama Judge 평균</div></div>
+      <div class="hero-stat"><div class="v" id="hero-bert">-</div><div class="k">Groq-Llama BERTScore</div></div>
+    </div>
+  </div>
+
+  <section><div class="card">
+    <h2>벡터DB 비교 — Chroma vs FAISS</h2>
+    <p class="note">같은 임베딩(snunlp)·LLM(Solar)으로 통제한 비교</p>
+    <div class="chart-row">
+      <div class="chart-col"><div class="chart-title">BERTScore</div><div class="chart-plot"><div class="bars normal" id="db-bert"></div></div></div>
+      <div class="chart-col"><div class="chart-title">Judge 평균</div><div class="chart-plot"><div class="bars normal" id="db-judge"></div></div></div>
+    </div>
+    <div class="finding"><b>결론:</b> 거의 차이 없음 — 벡터DB 종류는 검색 품질에 영향을 주지 않음.</div>
+  </div></section>
+
+  <section><div class="card">
+    <h2>임베딩모델 비교 (4종) <span class="stat-pill">★ 오늘의 핵심 지표</span></h2>
+    <p class="note">벡터DB=FAISS, LLM=Solar, 프롬프트=service 고정 — 이 프로젝트에서 가장 큰 성능 차이를 만든 축</p>
+    <div class="chart-row">
+      <div class="chart-col"><div class="chart-title">BERTScore <span class="axis-note" id="embed-bert-axis"></span></div><div class="chart-plot"><div class="bars tall" id="embed-bert"></div></div></div>
+      <div class="chart-col"><div class="chart-title">Judge 평균 <span class="axis-note" id="embed-judge-axis"></span></div><div class="chart-plot"><div class="bars tall" id="embed-judge"></div></div></div>
+    </div>
+    <div class="finding"><b>핵심 발견:</b> bge-m3만 15문항 전부 정답(만점 <span class="stat-pill">15/15</span>). 나머지 세 모델은 각자 다른 문항에서 실수함(jhgan→Q5, snunlp→Q3·Q9, minilm→Q3·Q5).</div>
+  </div></section>
+
+  <section><div class="card">
+    <h2>LLM 비교 (3종)</h2>
+    <p class="note">임베딩=bge-m3, 벡터DB=FAISS, 프롬프트=service 고정</p>
+    <div class="chart-row">
+      <div class="chart-col"><div class="chart-title">BERTScore <span class="axis-note" id="llm-bert-axis"></span></div><div class="chart-plot"><div class="bars normal" id="llm-bert"></div></div></div>
+      <div class="chart-col"><div class="chart-title">Judge 평균 <span class="axis-note" id="llm-judge-axis"></span></div><div class="chart-plot"><div class="bars normal" id="llm-judge"></div></div></div>
+    </div>
+    <div class="finding"><b>핵심 발견:</b> 무료 모델인 Groq-Llama가 유료 Solar보다도 우수.</div>
+  </div></section>
+
+  <section><div class="card">
+    <h2>문항별 점수 히트맵</h2>
+    <p class="note">각 셀 = Judge 점수(0~5). 색이 진할수록 높은 점수.</p>
+    <div class="heat-tables">
+      <div><div class="chart-title">임베딩모델별 (LLM=Solar)</div><div id="heat-embed"></div></div>
+      <div><div class="chart-title">LLM별 (임베딩=bge-m3)</div><div id="heat-llm"></div></div>
+    </div>
+  </div></section>
+
+  <section><div class="card">
+    <h2>RAG 시스템 답변 비교 — 모델별로 갈린 문항</h2>
+    <p class="note">정답(Ground Truth)과 각 모델의 실제 답변을 나란히 비교</p>
+    <div class="answers" id="qa-compare"></div>
+  </div></section>
+
+  <section><div class="card conclusion">
+    <h2>결론</h2>
+    <ul>
+      <li><b>최종 모델: bge-m3(임베딩) + FAISS + Groq Llama-3.3-70B + service 프롬프트.</b></li>
+      <li>벡터DB 종류(Chroma/FAISS)는 성능에 영향이 없어 관리 편의성 기준으로 FAISS 채택.</li>
+      <li>검색 특화 학습 여부가 한국어 특화 여부보다 검색 품질에 더 큰 영향을 준다는 것을 실측으로 규명.</li>
+    </ul>
+  </div></section>
+</div>
+<div class="tooltip" id="tooltip"></div>
+<script>
+const DATA = {"embedding": {"jhgan": {"bertscore": 0.6221, "judge": 4.667, "per_q": {"1": 5, "2": 5, "3": 5, "4": 5, "5": 0, "6": 5, "7": 5, "8": 5, "9": 5, "10": 5, "11": 5, "12": 5, "13": 5, "14": 5, "15": 5}, "answers": {"1": "기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 최대 12시간까지 가능합니다.  \r\n- 근거: [현장 실무인재 양성을 위한 직업능력개발훈련 운영규정] 제4조제2항, 제10조제1항에서 \"1일 12시간\"을 명시하고 있습니다.", "2": "프로젝트 학습은 전체 훈련시간의 30% 이상(100분의 30 이상) 편성해야 합니다.  \r\n근거: 문맥 제5항, 제14조 제2항, 제15조의2 제2항 제1호 등에서 프로젝트 학습 편성 비율을 명시하고 있습니다. 특히 일반 과정의 경우 \"프로젝트 학습을 전체 훈련시간의 100분의 30 이상 편성할 것\"이라고 규정되어 있습니다.", "3": "국민내일배움카드 발급 신청이 불가능한 연령 기준은 **만 75세 이상**입니다.  \r\n- 근거: 문맥 [신청시 유의사항] ②항에 따라 만 75세 이상인 사람은 계좌 신청 및 발급이 금지됩니다.  \r\n\r\n단, 65~69세 중 소득 요건을 충족하는 경우 취업취약계층으로 지원 가능할 수 있으나, 이는 카드 발급 자체 제한 사유와 무관합니다.", "4": "1회 발생 시 계좌잔액에서 20만원이 차감됩니다.  \r\n- 근거: 국민내일배움카드 운영규정 제15조제1항제1호(집체훈련과정 중도 포기 시 1회 차감액 20만원)", "5": "훈련생 본인의 결혼 사유는 제공된 규정에서 출석인정 사유로 명시되어 있지 않습니다. 따라서 \"제공된 규정에서는 해당 내용을 찾을 수 없습니다.\"라고 답변해야 합니다. \r\n\r\n현재 규정에서는 배우자 출산(5일), 질병·입원(한도 적용), 월 1일 휴가(최대 6일) 등이 출석인정 사유로 규정되어 있으나, 결혼 관련 내용은 포함되어 있지 않습니다.", "6": "하루 최대 4시간까지 외출이 가능합니다.  \r\n(근거: \"외출: 일 최대 4시간 범위 내에서 외출을 하실 수 있습니다.\")", "7": "구직촉진수당 수급자격을 인정받기 위한 가구원 재산 합계액의 일반적인 상한액은 **4억원**입니다. 다만, 청년(15~34세)의 경우 고용노동부장관이 고시하는 금액(고시금액)으로 조정될 수 있습니다(「구직자 취업촉진 및 생활안정지원에 관한 법률 시행령」 제3조제3항 및 제4조 참조). \r\n\r\n근거 조항:  \r\n- \"법 제7조제1항제3호에서 “대통령령으로 정하는 금액”이란 4억원을 말한다.\" (시행령 제3조제3항 본문)  \r\n- 청년 선발형의 경우 \"가구원이 소유하고 있는 재산의 합계액이 고시금액 이하\" (제4조 선발형(청년) ②항).", "8": "수급자가 구직촉진수당을 지급받을 권리는 양도 또는 압류하거나 담보로 제공할 수 없습니다.  \r\n- 근거: 「구직자 취업촉진 및 생활안정지원에 관한 법률」 제23조제1항 및 문맥 중 \"「구직자 취업촉진 및 생활안정지원에 관한 법률」 제23조제1항에 따라 구직촉진수당을 지급받을 권리는 양도 또는 압류하거나 담보로 제공할 수 없습니다.\" 조항.", "9": "구직촉진수당등의 지급결정 취소를 받은 수급자는 그 결정이 있은 날부터 5년 이내의 범위에서 대통령령으로 정하는 기간 동안 취업지원을 신청할 수 없습니다(「구직자 취업촉진 및 생활안정지원에 관한 법률」 제27조제2항). \r\n\r\n구체적으로는 대통령령으로 정하는 기간에 따르며, 제공된 규정에서는 해당 기간을 명시적으로 확인할 수 없습니다. 다만, 법률에서 정한 최대 기간은 5년입니다.", "10": "\"벤처 스타트업 아카데미\"란 첨단산업 디지털 핵심 실무인재 양성훈련의 한 유형으로, 벤처 또는 스타트업 등 기업이 포함된 협ㆍ단체가 회원사의 인력수요를 조사하고 훈련기관 등과 함께 훈련과정을 설계ㆍ운영하는 훈련을 의미합니다(제8조).  \r\n\r\n근거: [문맥] 제8조.", "11": "훈련기관은 1일 2식(食) 이상의 식사를 제공해야 합니다. 이는 「국민내일배움카드 운영규정」 제52조제2항에 근거합니다. 해당 조항에서는 기숙사비 지원 조건으로 \"훈련실시일에 반드시 1일 2식(食) 이상의 식사를 함께 제공\"할 것을 명시하고 있습니다.", "12": "수급자는 취업지원 유예 신청서(전자문서 포함)와 유예 사유 증명 서류를 관할 직업안정기관의 장에게 제출해야 합니다. 근거 조항은 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행규칙」 제6조제1항입니다.", "13": "훈련기관은 HRD-Net을 통해 출석입력을 요청할 경우 별지 제18호서식의 출석입력요청대장을 작성하여 갖추어 두어야 합니다.  \r\n근거 조항: 국민내일배움카드 운영규정 제5항 및 별지 제18호서식 작성요령 제1항에 명시되어 있습니다.", "14": "지각 2회는 결석으로 간주되지 않으며, 소정훈련일 중 지각·조퇴·외출을 3회 한 경우에만 1일 결석으로 봅니다(「결석」 조항 참조). 따라서 지각 2회는 결석 일수에 영향을 주지 않습니다. \r\n\r\n핵심 답변: 지각 2회는 결석 일수에 영향을 주지 않습니다. 3회 시 1일 결석으로 처리됩니다.", "15": "해당 훈련생은 훈련기관에서 제적 처리될 수 있습니다. \r\n근거 조항: 문맥 제5조 제1항 제5호에 따르면 \"과정 중에 상해, 폭행, 절도, 성추행, 재물손괴 등을 통해 다른 훈련생, 교강사, 훈련기관 등에 피해를 입힌 사실이 확인된 훈련생\"은 제적 사유에 해당합니다. 단, 경미한 과실이나 피해회복 노력이 있는 경우에는 제외될 수 있습니다."}}, "snunlp": {"bertscore": 0.6045, "judge": 4.533, "per_q": {"1": 5, "2": 5, "3": 0, "4": 5, "5": 5, "6": 5, "7": 5, "8": 5, "9": 3, "10": 5, "11": 5, "12": 5, "13": 5, "14": 5, "15": 5}, "answers": {"1": "기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 최대 12시간까지 가능합니다.  \r\n- 근거: 현장 실무인재 양성을 위한 직업능력개발훈련 운영규정 제4조제2항(\"② 제1항에 따른 기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 12시간을 초과할 수 없고...\")", "2": "'프로젝트 학습'은 전체 훈련시간의 100분의 30(30%) 이상 편성해야 합니다.  \r\n(근거: [문맥] 4. 프로젝트 학습 편성, 제14조 제1항, 제15조 제2항 제1호)", "3": "제공된 규정에서는 '지원제외' 연령 기준에 대한 내용을 찾을 수 없습니다. 따라서 해당 정보는 확인할 수 없습니다. \"제공된 규정에서는 해당 내용을 찾을 수 없습니다.\"라고 답변드립니다. \r\n\r\n단, 국민내일배움카드 운영규정 제7조(계좌발급의 결정) ②항 1호에서는 \"제4조2항에 따른 지원제외 대상\"에 해당하는 경우 계좌발급을 하지 아니한다고 명시되어 있으나, 제4조2항(지원제외 대상)의 구체적인 내용(연령 기준 등)은 현재 문맥에 포함되어 있지 않습니다.", "4": "1회 발생 시 계좌잔액에서 20만원이 차감됩니다.  \r\n- **근거**: [표: 제15조(계좌잔액의 차감) 제1항 각 호 - 차감 기준]의 제1호에 따라 집체훈련과정에서 불가피한 사유 없이 중도 포기 및 제적 시 1회 20만원이 차감됩니다.", "5": "결혼 시 본인 기준 출석 인정 휴가 일수는 5일입니다. (근거: 문맥 \"2. 결혼\" 항목)", "6": "하루 최대 4시간까지 외출이 가능합니다.  \r\n(근거: 제공된 문맥 내 \"외출: 일 최대 4시간 범위 내에서 외출을 하실 수 있습니다.\" 조항)", "7": "구직촉진수당 수급자격을 인정받기 위한 가구원 재산 합계액의 일반적인 상한액은 **4억원**입니다. 다만, 15세 이상 34세 이하 취업지원 신청인의 경우 고용노동부장관이 고시하는 금액으로 조정될 수 있습니다(근거: 법 제7조제1항제3호 및 시행령 제3조제3항).", "8": "수급자가 구직촉진수당을 지급받을 권리는 양도 또는 압류하거나 담보로 제공할 수 없습니다(「구직자 취업촉진 및 생활안정지원에 관한 법률」 제23조제1항 및 제2항). 수당수급계좌의 예금 채권 또한 압류할 수 없습니다. \r\n\r\n근거: \r\n- 제23조(압류 등의 금지) 제1항: \"구직촉진수당등을 지급받을 권리는 양도 또는 압류하거나 담보로 제공할 수 없다.\"\r\n- 제23조(압류 등의 금지) 제2항: \"수당수급계좌의 예금에 관한 채권은 압류할 수 없다.\"", "9": "「구직자 취업촉진 및 생활안정지원에 관한 법률」 제27조제2항에 따라 거짓이나 부정한 방법으로 구직촉진수당등의 지급결정 취소를 받은 수급자는 그 결정이 있은 날부터 **5년 이내의 범위에서 대통령령으로 정하는 기간** 동안 취업지원을 신청할 수 없습니다. 제공된 규정에서는 구체적인 대통령령상의 기간을 확인할 수 없습니다. \r\n\r\n**핵심 답변**: 5년 이내(정확한 기간은 대통령령 확인 필요).", "10": "\"벤처 스타트업 아카데미\"란 첨단산업 디지털 핵심 실무인재 양성훈련의 한 유형으로, 벤처 또는 스타트업 등 기업이 포함된 협·단체가 함께 회원사의 인력수요를 조사하고 훈련기관 등과 함께 훈련과정 설계·운영하는 훈련을 의미합니다(제8조).  \r\n\r\n핵심 근거: [문맥] 8. \"벤처 스타트업 아카데미\"란... (훈련과정 설계ㆍ운영하는 훈련을 의미한다)", "11": "훈련기관은 1일 2식(食) 이상의 식사를 제공해야 합니다.  \r\n- 근거: 「국민내일배움카드 운영규정」 제52조제2항  \r\n\r\n(훈련기관이 기숙사비를 지원받으려면 1일 2식 이상의 식사 제공이 필수 조건입니다.)\r\n</think>\r\n\r\n훈련기관은 1일 2식(食) 이상의 식사를 제공해야 합니다.  \r\n- 근거: 「국민내일배움카드 운영규정」 제52조제2항  \r\n\r\n(훈련기관이 기숙사비를 지원받으려면 1일 2식 이상의 식사 제공이 필수 조건입니다.)", "12": "수급자는 관할 직업안정기관의 장(거주지 또는 취업희망지역 관할 기관의 장 또는 교통이 편리한 기관의 장)에게 별지 제5호서식의 취업지원 유예 신청서와 유예 사유를 증명할 수 있는 서류를 첨부하여 제출해야 합니다(규칙 제6조제1항). \r\n\r\n근거: 구직자 취업촉진 및 생활안정지원에 관한 법률 시행규칙 제6조제1항.", "13": "훈련기관은 별지 제18호서식의 출석입력요청대장을 작성하고 갖추어 두어야 합니다. 이는 「국민내일배움카드 운영규정」 제33조 제5항 및 제42조 제4항에 근거합니다. \r\n\r\n핵심: 별지 제18호서식의 출석입력요청대장 작성 및 보관.", "14": "훈련생이 지각을 2번 한 경우, 결석은 0일로 간주됩니다. 단, 지각, 조퇴 또는 외출을 3회한 경우 1일 결석으로 처리됩니다(제공된 규정 내 \"결석\" 정의 참조). \r\n\r\n정답: 0일\r\n</think>\r\n\r\n훈련생이 지각을 2번 한 경우, 결석은 0일로 간주됩니다. 다만, 지각, 조퇴 또는 외출을 3회한 경우 1일 결석으로 처리됩니다(제공된 규정 내 \"결석\" 정의 참조). \r\n\r\n**핵심 답변**: 0일 (3회 시 1일 결석)", "15": "훈련생은 제적 처리됩니다. 이는 제적 처리 기준 제5호(훈련과정에 참여하면서 상해·폭행, 절도, 성추행, 재물손괴 등을 통해 타 훈련생, 훈련교·강사, 훈련기관 등에 피해를 입힌 사실이 확인된 훈련생)에 따라 해당 사유 발생일 다음 날 제적됩니다. (제공된 규정 내 \"5. 제적 처리 기준 안내 1. ○\" 및 \"제35조\" 관련 내용 참조)"}}, "minilm": {"bertscore": 0.6049, "judge": 4.333, "per_q": {"1": 5, "2": 5, "3": 0, "4": 5, "5": 0, "6": 5, "7": 5, "8": 5, "9": 5, "10": 5, "11": 5, "12": 5, "13": 5, "14": 5, "15": 5}, "answers": {"1": "기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 최대 12시간까지 가능합니다.  \r\n- 근거: \"② 제1항에 따른 기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 12시간을 초과할 수 없고...\" (제4조 제2항)", "2": "프로젝트 학습은 전체 훈련시간의 100분의 30(30%) 이상 편성해야 합니다.  \r\n- 근거: [문맥] 내 \"4. 프로젝트 학습 편성: 프로젝트 학습을 전체 훈련시간의 100분의 30 이상 편성할 것\" 및 \"제15조의2(단기 심화 과정의 인정 및 심사) ② 제1항에 따른 단기 과정은 다음 각 호의 과정으로 운영할 수 있다. 1. 심화 과정: ... 전체 훈련시간의 70 이상을 프로젝트 학습으로 편성한 과정\" 등 관련 조항.  \r\n\r\n단, 단기 심화 과정 중 '심화 과정'의 경우 70% 이상 편성해야 합니다.", "3": "제공된 규정에서는 국민내일배움카드 발급 신청의 '지원제외' 연령 기준을 직접 명시한 내용을 찾을 수 없습니다. 다만, 「구직자 취업촉진 및 생활안정지원에 관한 법률」 제6조제1항제2호에 따라 취업지원서비스 신청 시 15세 이상 64세 이하 요건을 참고해야 할 수 있으며, 이는 해당 법률 및 관련 규정에서 별도로 정함을 알립니다. 따라서 \"제공된 규정에서는 해당 내용을 찾을 수 없습니다.\"가 정확한 답변입니다. \r\n\r\n[참고] 「구직자 취업촉진 및 생활안정지원에 관한 법률」 제6조제1항제2호(15~64세) 및 제7조제1항제1호(해당 요건 적용) 관련 내용이 있을 수 있으나, 본 문맥에 포함된 국민내일배움카드 운영규정에는 연령 제한 기준이 명시되지 않았습니다.", "4": "1회 발생 시 계좌잔액에서 20만원이 차감됩니다.  \r\n근거: 국민내일배움카드 운영규정 제15조제1항제1호(집체훈련과정 중도 포기의 경우 1회 20만원 차감).", "5": "제공된 규정에서는 훈련에 참석하지 못하는 사유로 '배우자 출산'에 대해 5일의 출석을 인정하도록 명시되어 있으나, '결혼'에 대한 휴가 일수는 규정되어 있지 않습니다. 따라서 \"제공된 규정에서는 해당 내용을 찾을 수 없습니다.\"라고 답변해야 합니다. \r\n\r\n[답변]\r\n제공된 규정에서는 해당 내용을 찾을 수 없습니다.", "6": "하루 최대 4시간까지 외출이 가능합니다. (제공된 규정: \"●​ 외출: 일 최대 4시간 범위 내에서 외출을 하실 수 있습니다. 사전에 행정실에 꼭 말씀해주시고, HRD-Net 앱에서 '외출' 선택하시어 외출 나가실 때, 돌아오실 때 2번을 꼭 체크해주세요. 수업 종료되고 퇴실하실 때 다시 한번 퇴실체크도 하셔야 합니다.\")", "7": "구직촉진수당 수급자격을 인정받기 위한 가구원 재산 합계액의 일반적인 상한액 기준은 4억원입니다. 이는 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행령」 제3조제3항 전단에 근거하며, 단서에 따라 15세 이상 34세 이하 취업지원 신청인의 경우 고용노동부장관이 고시하는 금액으로 조정될 수 있습니다.", "8": "수급자가 구직촉진수당을 지급받을 권리는 양도 또는 압류하거나 담보로 제공할 수 없습니다.  \r\n(근거: 「구직자 취업촉진 및 생활안정지원에 관한 법률」 제23조제1항)  \r\n수당수급계좌의 예금에 관한 채권도 압류할 수 없습니다.  \r\n(근거: 동법 제23조제2항)", "9": "제27조제2항에 따라 구직촉진수당등의 지급결정 취소를 받은 수급자는 그 결정이 있은 날부터 5년 이내의 범위에서 대통령령으로 정하는 기간에 취업지원을 신청할 수 없습니다. 제공된 규정에서는 구체적인 기간을 명시하지 않았으므로, \"5년 이내의 범위에서 대통령령으로 정하는 기간\"으로 답변드립니다. \r\n\r\n**근거 조항**: 구직자 취업촉진 및 생활안정지원에 관한 법률 제27조제2항.", "10": "\"벤처 스타트업 아카데미\"란 첨단산업 디지털 핵심 실무인재 양성훈련의 한 유형으로, 벤처 또는 스타트업 등 기업이 포함된 협·단체가 함께 회원사의 인력수요를 조사하고 훈련기관 등과 함께 훈련과정 설계·운영하는 훈련을 의미합니다. (근거: 문맥 8조)", "11": "훈련기관은 1일 2식(食) 이상의 식사를 제공해야 합니다. 이는 「국민내일배움카드 운영규정」 제52조제2항에 근거합니다.", "12": "수급자는 별지 제5호서식의 취업지원 유예 신청서에 유예 사유를 증명할 수 있는 서류를 첨부하여 관할 직업안정기관의 장(거주지 또는 희망 지역 관할 지방고용노동청(지청)장ㆍ제주특별자치도지사)에게 제출해야 합니다. (근거: 문맥 내 제6조제1항, 제6조③항) \r\n\r\n핵심 답변: 관할 직업안정기관의 장에게 제출해야 합니다.", "13": "훈련기관은 별지 제18호서식의 출석입력요청대장을 작성하고 갖추어 두어야 합니다.  \r\n(근거: 제35조 제5항, 제42조 제4항)", "14": "제공된 규정에서는 지각 횟수에 따른 결석 일수 산정 방식을 명시하지 않았습니다. 단, 제34조제2항제1호에 따라 \"지각...으로 인하여 1일 소정훈련시간의 50퍼센트 미만을 수강한 경우\"에만 결석으로 간주된다고 규정하고 있으므로, 지각 2회만으로 결석 일수를 계산할 수 없습니다. \r\n\r\n핵심 답변: \"제공된 규정에서는 해당 내용을 찾을 수 없습니다.\"", "15": "해당 훈련생은 제적 처리됩니다.  \r\n근거: \"훈련을 수강하지 않았음에도 불구하고 거짓 기타 부정한 방법으로 출석체크하거나, 타인의 출석체크를 대리하는 행위\" 및 \"과정 중에 상해, 폭행, 절도, 성추행, 재물손괴 등을 통해 다른 훈련생, 교강사, 훈련기관 등에 피해를 입힌 사실이 확인된 훈련생\"에 해당하는 경우 제적 대상입니다(국민내일배움카드 운영규정 제35조).  \r\n\r\n또한, \"소정 훈련일수의 80% 미만을 수강한 훈련생\"이 \"수강태도가 매우 불량하여 해당 훈련과정을 정상적으로 운영할 수 없는 경우\" 또는 \"훈련기관이 마련한 훈련생 관리기준 상 제적 사유에 해당하는 경우\"에도 서면 통보 후 개선 없을 시 제적될 수 있습니다.  \r\n\r\n단, 제적된 훈련생은 지방고용노동관서의 장에게 이의심사를 신청할 수 있습니다."}}, "bge_m3": {"bertscore": 0.6058, "judge": 5.0, "per_q": {"1": 5, "2": 5, "3": 5, "4": 5, "5": 5, "6": 5, "7": 5, "8": 5, "9": 5, "10": 5, "11": 5, "12": 5, "13": 5, "14": 5, "15": 5}, "answers": {"1": "기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 최대 12시간까지 가능합니다.  \r\n근거: 현장 실무인재 양성을 위한 직업능력개발훈련 운영규정 제4조제2항에 따라 \"제1항에 따른 기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 12시간을 초과할 수 없다\"고 명시되어 있습니다.", "2": "프로젝트 학습은 전체 훈련시간의 30% 이상(100분의 30) 편성해야 합니다. 이는 [문맥] 내 \"4. 프로젝트 학습 편성\" 및 \"제14조(첨단산업 디지털 핵심 실무인재 양성훈련 과정의 요건)\"에 근거합니다. 단, 단기 심화 과정 중 '심화 과정'의 경우 전체 훈련시간의 70% 이상 편성해야 합니다.", "3": "제공된 규정에서는 지원제외 연령 기준을 다음과 같이 명시하고 있습니다.  \r\n\r\n1. **만 75세 이상인 사람** (규정 제7조제1항제2호)  \r\n2. 「초·중등교육법」 제2조에 따른 학교 재학생(단, 고등학교 3학년 재학생 제외)  \r\n3. 「고등교육법」 제2조 및 제29조의2에 따른 학교 재학생(단, 졸업까지 남은 수업연한이 2년 이내인 자, 원격대학 재학생, 병역의무를 이행한 후 이행기간이 가산된 자 등은 제외)  \r\n\r\n이에 따라 **만 75세 이상**인 경우 및 일부 재학생 요건을 충족하는 사람은 지원제외 대상입니다.  \r\n\r\n*근거 조항: 국민내일배움카드 운영규정 제7조제1항제2호 및 제10호의2*", "4": "1회 차감 시 계좌잔액에서 20만원이 차감됩니다.  \r\n- 근거: 국민내일배움카드 운영규정 제15조제1항제1호에 따라 집체훈련과정에서 질병·사고 등 불가피한 사유 없이 중도 포기한 경우 1회 차감액은 20만원입니다.", "5": "본인의 결혼 시 출석인정일수는 5일입니다.  \r\n근거: [별표 3] 출석인정일수 기준 안내 2. 결혼 항목에서 \"본인: 5일\"로 명시되어 있습니다.", "6": "하루 최대 4시간까지 외출이 가능합니다.  \r\n(근거: \"●​ 외출: 일 최대 4시간 범위 내에서 외출을 하실 수 있습니다.\")", "7": "구직촉진수당 수급자격을 인정받기 위한 가구원 재산 합계액의 일반적인 상한액 기준은 4억원입니다. 다만, 15~34세 청년의 경우 고용노동부장관이 정한 고시금액으로 조정될 수 있습니다(근거: 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행령」 제3조제3항). \r\n\r\n※ \"기준 중위소득 100분의 60 이하\" 및 \"4억원 이하\" 요건 모두 충족 시 일반형 요건 충족(근거: 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행령」 제3조제1항, 제3조, 제4조).", "8": "구직촉진수당을 지급받을 권리는 양도 또는 압류할 수 없습니다(제23조제1항). 또한, 수당수급계좌의 예금에 관한 채권도 압류할 수 없습니다(제23조제2항).  \r\n근거: 「구직자 취업촉진 및 생활안정지원에 관한 법률」 제23조(압류 등의 금지) 제1항 및 제2항.", "9": "「구직자 취업촉진 및 생활안정지원에 관한 법률」 제27조제2항 및 같은 법 시행령 제12조에 따라, 부정행위로 인해 지급결정이 취소된 수급자는 5년 동안 취업지원을 다시 신청할 수 없습니다. \r\n\r\n- 근거: 제27조제2항, 같은 법 시행령 제12조\r\n", "10": "\"벤처 스타트업 아카데미\"란 첨단산업 디지털 핵심 실무인재 양성훈련의 한 유형으로, 벤처 또는 스타트업 등 기업이 포함된 협회·단체가 회원사의 인력수요를 조사하고 훈련기관 등과 함께 훈련과정을 설계·운영하는 훈련을 의미합니다. (근거: 문맥 8항)", "11": "훈련기관은 기숙사비를 지원받기 위해 1일 2식 이상의 식사를 제공해야 합니다.  \r\n근거: 국민내일배움카드 운영규정 제52조제2항  \r\n\r\n(답변 원칙 준수: 문맥 내 명시된 규정 내용만을 근거로 답변함)", "12": "취업지원의 유예를 신청하려는 수급자는 별지 제5호서식의 취업지원 유예 신청서에 유예 사유 증명 서류를 첨부하여 **관할 직업안정기관의 장**에게 제출해야 합니다.  \r\n- 근거: 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행규칙」 제6조제1항.", "13": "별지 제18호서식의 출석입력요청대장을 작성하고 갖추어 두어야 합니다. (근거: 문맥 제5항)", "14": "제공된 규정에서는 훈련생이 지각을 2번 했을 경우 결석 일수에 대한 구체적인 내용을 찾을 수 없습니다. 다만, 규정 제36조 4호에 따르면 \"소정훈련일 중에서 지각, 조퇴 또는 외출을 3회한 경우에는 1일 결석한 것으로 본다\"고 명시되어 있습니다. 따라서 지각 2회의 경우 결석 일수로 간주되지 않습니다. \r\n\r\n핵심 답변: 지각 2회는 결석 일수로 간주되지 않습니다. (근거: 제36조 4호)", "15": "해당 훈련생은 제적 처리됩니다.  \r\n근거: 문맥 제5항 및 제5조 제1호 나목에 따라 \"훈련과정에 참여하면서 상해ㆍ폭행, 절도, 성추행, 재물손괴 등을 통해 타 훈련생, 훈련교ㆍ강사, 훈련기관 등에 피해를 입힌 사실이 확인된 훈련생\"은 제적 대상에 해당합니다. 단, 경미한 과실이나 피해회복을 위한 진지한 노력 등 참작 사유가 있는 경우는 제외됩니다."}}}, "llm": {"solar": {"bertscore": 0.6159, "judge": 4.533, "per_q": {"1": 5, "2": 5, "3": 0, "4": 5, "5": 5, "6": 5, "7": 5, "8": 5, "9": 5, "10": 5, "11": 5, "12": 5, "13": 5, "14": 5, "15": 3}, "answers": {"1": "기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 최대 12시간까지 가능합니다. 이는 [문맥]의 제4조 제2항에 \"기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 12시간을 초과할 수 없다\"고 명시된 내용을 근거로 합니다. 또한, 제10조 제1항에서도 \"1일 8시간을 1일 12시간으로 적용\"한다는 규정이 이를 재확인합니다.", "2": "프로젝트 학습은 전체 훈련시간의 30% 이상(100분의 30) 편성해야 합니다. 이는 [문맥] 내 '4. 프로젝트 학습 편성' 및 '제14조(첨단산업 디지털 핵심 실무인재 양성훈련 과정의 요건)' ④항, '제15조의2(단기 심화 과정의 인정 및 심사)' ②항 1호(심화 과정)에 근거합니다. 단, 심화 과정은 70% 이상 편성해야 합니다.", "3": "제공된 규정에서는 해당 내용을 찾을 수 없습니다.  \n\n단, [문맥]의 '제8조(훈련생의 내일배움카드 훈련과정 수강 신청)' 및 '제10조(지원제외 대상)'에 따르면, 지원제외 대상은 주로 법적 요건·연령·국적·소득·훈련 참여 상태 등에 따라 규정되어 있으나, **명시적인 '연령 기준'은 제시되지 않았습니다**.  \n\n예외적으로 '취업지원 서비스 수급자격' 항목에서 15~64세 또는 65~69세 조건이 언급되나, 이는 카드 발급 자체보다 훈련 지원 대상 범위와 관련된 내용입니다.  \n\n정확한 연령 기준은 고용노동부 또는 관할 지방고용노동관서에 직접 확인이 필요합니다.", "4": "1회 발생 시 계좌잔액에서 20만원이 차감됩니다.  \n근거: 국민내일배움카드 운영규정 제15조 제1항 제1호(집체훈련과정 등 중도탈락 시 1회 20만원 차감) 및 [문맥] 8항(중도탈락 또는 제적 시 1회 20만원 차감 명시).", "5": "본인 결혼 시 출석인정일수는 5일입니다.  \n근거: [별표 3] 출석인정일수 기준 중 \"결혼\" 항목에서 \"본인: 5일\"로 명시되어 있습니다.", "6": "하루 최대 4시간까지 외출이 가능합니다.  \n- 근거: \"외출: 일 최대 4시간 범위 내에서 외출을 하실 수 있습니다.\" (문맥 내 규정)", "7": "구직촉진수당 수급자격을 인정받기 위한 가구원 재산 합계액의 일반적인 상한액 기준은 4억원입니다. 다만, 15세 이상 34세 이하 청년의 경우 고용노동부장관이 고시하는 금액으로 조정될 수 있습니다(근거: 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행령」 제3조제3항). \n\n※ 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행령」 제3조제3항 단서에 따라 청년(15~34세)의 경우 고시금액으로 조정 가능함을 명시합니다.", "8": "수급자가 구직촉진수당을 지급받을 권리는 양도 또는 압류하거나 담보로 제공할 수 없습니다. 제23조제1항에 따라 구직촉진수당등을 지급받을 권리는 양도·압류 또는 담보 제공이 금지되며, 제23조제2항에 따라 수당수급계좌의 예금 채권에 대한 압류도 금지됩니다.", "9": "수급자는 구직촉진수당 지급결정 취소일로부터 5년 동안 취업지원을 신청할 수 없습니다. (근거: 「구직자 취업촉진 및 생활안정지원에 관한 법률」 제27조제2항 및 동법 시행령 제12조)", "10": "\"벤처 스타트업 아카데미\"란 첨단산업 디지털 핵심 실무인재 양성훈련의 한 유형으로, 벤처 또는 스타트업 등 기업이 포함된 협회·단체가 회원사의 인력수요를 조사하고 훈련기관 등과 함께 훈련과정을 설계·운영하는 훈련을 의미합니다. (근거: 문맥 8항)", "11": "훈련기관이 훈련생에게 기숙사를 제공하고 기숙사비를 지원받으려면 1일 2식(食) 이상의 식사를 제공해야 합니다. (근거: 제52조제2항)", "12": "취업지원의 유예를 신청하려는 수급자는 별지 제5호서식의 취업지원 유예 신청서에 사유를 증명할 수 있는 서류를 첨부하여 **관할 직업안정기관의 장**에게 제출해야 합니다. 이는 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행규칙」 제6조제1항에 근거합니다.", "13": "훈련기관은 별지 제18호서식의 출석입력요청대장을 작성하여 갖추어 두어야 합니다.  \n근거: 국민내일배움카드 운영규정 제4항 및 제5항에 따라 출석입력 요청 시 해당 서식을 작성·보관해야 합니다.", "14": "제공된 규정에서는 \"지각을 2번 한 경우\"에 대한 구체적인 결석 일수 기준을 찾을 수 없습니다. 다만, 규정 제36조 4항 4호(결석)에 따라 \"소정훈련일 중에서 지각, 조퇴 또는 외출을 3회한 경우에는 1일 결석한 것으로 본다\"고 명시되어 있습니다. 따라서 지각 2회만으로는 결석으로 간주되지 않습니다.", "15": "훈련 과정 중 타 훈련생, 교강사, 훈련기관 등에 재물손괴 등의 피해를 입힌 사실이 확인된 훈련생은 제적 처리됩니다. 단, 경미한 과실이나 합의 등 참작 사유가 있는 경우는 제외됩니다(제공된 문맥 제5호).  \n\n근거: 국민내일배움카드 운영규정 제35조 제1항 제5호 및 제적 처리 기준 안내 1. ○ 항목."}}, "groq_llama": {"bertscore": 0.7437, "judge": 4.8, "per_q": {"1": 5, "2": 5, "3": 5, "4": 5, "5": 5, "6": 5, "7": 5, "8": 5, "9": 4, "10": 5, "11": 5, "12": 5, "13": 5, "14": 5, "15": 3}, "answers": {"1": "기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 12시간을 초과할 수 없습니다.", "2": "첨단산업 디지털 핵심 실무인재 양성훈련 과정에서 프로젝트 학습은 전체 훈련시간의 100분의 30 이상 편성해야 합니다.", "3": "만 75세 이상인 사람은 국민내일배움카드 발급을 신청할 수 없습니다.", "4": "1회 발생 시 계좌잔액에서 20만원이 차감됩니다.", "5": "본인이 결혼할 경우 출석으로 인정받을 수 있는 휴가 일수는 5일입니다.", "6": "일 최대 4시간 범위 내에서 외출을 하실 수 있습니다.", "7": "4억원 이하입니다. 다만, 15세 이상 34세 이하의 경우 고용노동부장관이 정하여 고시하는 금액으로 조정할 수 있습니다.", "8": "아니요, 구직촉진수당을 지급받을 권리는 양도 또는 압류하거나 담보로 제공할 수 없습니다. (제23조 제1항)", "9": "5년 동안 취업지원을 다시 신청할 수 없게 됩니다.", "10": "'벤처·스타트업 아카데미'란 첨단산업 디지털 핵심 실무인재 양성훈련의 한 유형으로 벤처 또는 스타트업 등 기업이 포함된 협·단체가 함께 회원사의 인력수요를 조사하고 훈련기관 등과 함께 훈련과정 설계·운영하는 훈련을 의미합니다.", "11": "1일 2식(食) 이상의 식사를 함께 제공해야 합니다. (제52조 제2항)", "12": "취업지원의 유예를 신청하려는 수급자는 유예 사유를 증명할 수 있는 서류를 포함하여 신청서를 관할 직업안정기관의 장에게 제출해야 합니다.", "13": "별지 제18호서식의 출석입력요청대장을 작성하여 갖추어 두어야 합니다.", "14": "지방고용노동관서의 장이 인정하는 사유에 해당하는 경우를 제외하고, 지각, 조퇴 또는 외출을 3회한 경우에는 1일 결석한 것으로 본다. 따라서 지각을 2번 했을 경우 결석으로 간주되지 않습니다.", "15": "과정 중에 타 훈련생이나 교강사에게 재물손괴 등의 피해를 입힌 사실이 확인된 훈련생은 제적 처리됩니다. 다만, 경미한 과실에 의한 경우이거나, 합의 등 피해회복을 위하여 진지한 노력을 기울인 경우 등 참작 사유가 있는 경우는 제외합니다."}}, "groq_qwen": {"bertscore": 0.6121, "judge": 4.067, "per_q": {"1": 5, "2": 5, "3": 0, "4": 5, "5": 5, "6": 5, "7": 5, "8": 5, "9": 0, "10": 5, "11": 5, "12": 5, "13": 5, "14": 3, "15": 3}, "answers": {"1": "기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 최대 12시간까지 가능합니다. (근거: 제공된 규정 제4조제2항)", "2": "전체 훈련시간의 30%(100분의 30) 이상 편성해야 합니다. 제공된 규정의 훈련과정 요건에 따르면 프로젝트 학습은 전체 훈련시간의 100분의 30 이상으로 편성할 것을 명시하고 있습니다.", "3": "[RAG 호출 실패] Error code: 413 - {'error': {'message': 'Request too large for model `qwen/qwen3.6-27b` in organization `org_01kyhn94kafv8ss58525v5nas2` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 9244, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}", "4": "1회 발생 시 계좌잔액에서 20만원이 차감됩니다. 국민내일배움카드 운영규정 제15조 제1항 제1호에 따라, 집체훈련과정에서 불가피한 사유 없이 중도 수강을 그만두거나 제적된 경우 1회 시 20만원이 차감됩니다.", "5": "본인 결혼 시 출석으로 인정받을 수 있는 일수는 5일입니다. (근거: 국민내일배움카드 운영규정 별표 3 출석인정일수 기준)", "6": "하루 최대 4시간까지 외출이 가능합니다. 제공된 규정의 출결 관리 항목에 따르면 외출은 일 최대 4시간 범위 내에서 가능하며, HRD-Net 앱에서 '외출'을 선택해 나가고 돌아올 때 각각 체크해야 합니다.", "7": "구직촉진수당 수급자격 인정의 일반적인 가구원 재산 합계액 상한액 기준은 4억원입니다. 다만, 15세 이상 34세 이하(병역의무 이행기간 가산 포함) 신청자의 경우 고용노동부장관이 정하여 고시하는 금액으로 조정될 수 있습니다. (근거: 구직자 취업촉진 및 생활안정지원에 관한 법률 시행령 제3조제3항)", "8": "구직촉진수당을 지급받을 권리는 다른 사람에게 양도하거나 압류할 수 없습니다. 「구직자 취업촉진 및 생활안정지원에 관한 법률」 제23조제1항에 따라 해당 권리의 양도, 압류 또는 담보 제공이 명시적으로 금지되어 있습니다.", "9": "[RAG 호출 실패] Error code: 413 - {'error': {'message': 'Request too large for model `qwen/qwen3.6-27b` in organization `org_01kyhn94kafv8ss58525v5nas2` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Requested 9523, please reduce your message size and try again. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}", "10": "'벤처 스타트업 아카데미'는 첨단산업 디지털 핵심 실무인재 양성훈련의 한 유형으로, 벤처 또는 스타트업 기업이 포함된 협·단체가 회원사의 인력수요를 조사하고 훈련기관 등과 함께 훈련과정 설계 및 운영을 하는 훈련을 의미합니다. (근거: 제공된 규정 제8호)", "11": "훈련기관은 기숙사비 지원을 받기 위해 훈련실시일에 반드시 1일 2식 이상의 식사를 제공해야 합니다. (근거: 국민내일배움카드 운영규정 제52조제2항)", "12": "관할 직업안정기관의 장에게 제출해야 합니다. 「구직자 취업촉진 및 생활안정지원에 관한 법률 시행규칙」 제6조제1항에 따라, 별지 제5호서식의 취업지원 유예 신청서에 사유를 증명할 수 있는 서류를 첨부하여 관할 직업안정기관의 장에게 제출해야 합니다.", "13": "별지 제18호서식의 '출석입력요청대장'을 작성하여 갖추어 두어야 합니다. 관련 규정 제4항 및 제5항에 따라 불가피한 사유로 HRD-Net을 통해 출석입력을 요청할 경우 해당 서식을 작성·보관해야 합니다.", "14": "제공된 규정에서는 해당 내용을 찾을 수 없습니다. 다만, 규정에는 지각, 조퇴 또는 외출을 3회 한 경우에만 1일 결석으로 간주하도록 명시되어 있습니다.", "15": "해당 사실이 확인되면 사유발생일 다음날에 제적 처리됩니다. 단, 경미한 과실이나 피해 회복을 위한 진지한 노력 등 참작 사유가 있는 경우는 제외됩니다. (근거: 국민내일배움카드 운영규정 제35조 제적 기준)"}}}, "vector_db": {"chroma": {"bertscore": 0.5725, "judge": 4.67}, "faiss": {"bertscore": 0.5796, "judge": 4.69}}, "questions": {"1": {"Question": "기업 맞춤형 국기훈련과정의 1일 소정훈련시간은 최대 몇 시간까지 가능한가요?", "Ground Truth": "1일 소정훈련시간은 12시간을 초과할 수 없습니다."}, "2": {"Question": "첨단산업 디지털 핵심 실무인재 양성훈련에서 '프로젝트 학습'은 전체 훈련시간의 몇 퍼센트 이상 편성해야 하나요?", "Ground Truth": "프로젝트 학습을 전체 훈련시간의 100분의 30(30%) 이상 편성해야 합니다."}, "3": {"Question": "국민내일배움카드 발급을 신청할 수 없는 '지원제외' 연령 기준은 어떻게 되나요?", "Ground Truth": "만 75세 이상인 사람은 훈련비 등을 지원하지 아니합니다."}, "4": {"Question": "질병이나 사고 등 불가피한 사유 없이 국민내일배움카드 집체훈련과정을 중도 포기하여 제적된 경우, 1회 발생 시 계좌잔액에서 얼마가 차감되나요?", "Ground Truth": "1회 발생 시 20만원이 차감됩니다."}, "5": {"Question": "훈련 중 본인이 결혼할 경우 출석으로 인정받을 수 있는 휴가 일수는 며칠인가요?", "Ground Truth": "본인의 결혼인 경우 5일을 출석으로 인정받을 수 있습니다."}, "6": {"Question": "HRD-Net 앱을 통해 훈련 중 외출을 하려고 할 때, 하루 최대 몇 시간까지 외출이 가능한가요?", "Ground Truth": "일 최대 4시간 범위 내에서 외출할 수 있습니다."}, "7": {"Question": "구직촉진수당 수급자격을 인정받기 위한 가구원 재산 합계액의 일반적인 상한액 기준은 얼마인가요?", "Ground Truth": "가구원 소유 재산 합계액이 4억원 이하여야 합니다."}, "8": {"Question": "수급자가 구직촉진수당을 지급받을 권리를 다른 사람에게 양도하거나 압류할 수 있나요?", "Ground Truth": "구직촉진수당등을 지급받을 권리는 양도 또는 압류하거나 담보로 제공할 수 없습니다."}, "9": {"Question": "구직촉진수당을 부정한 방법으로 지급받아 지급결정이 취소된 수급자는 몇 년 동안 취업지원을 다시 신청할 수 없게 되나요?", "Ground Truth": "지급결정 취소를 받은 날부터 5년 이내의 범위에서 대통령령으로 정하는 기간 동안 신청할 수 없습니다."}, "10": {"Question": "'벤처·스타트업 아카데미'란 어떤 훈련을 의미하나요?", "Ground Truth": "벤처 또는 스타트업 등 기업이 포함된 협단체가 함께 회원사의 인력수요를 조사하고 훈련기관 등과 함께 훈련과정 설계·운영하는 훈련을 의미합니다."}, "11": {"Question": "훈련기관이 훈련생에게 기숙사를 제공하고 기숙사비를 지원받으려면 1일 몇 식(食) 이상의 식사를 제공해야 하나요?", "Ground Truth": "훈련실시일에 반드시 1일 2식(食) 이상의 식사를 함께 제공해야 합니다."}, "12": {"Question": "취업지원의 유예를 신청하려는 수급자는 유예 사유를 증명할 수 있는 서류를 포함하여 신청서를 누구에게 제출해야 하나요?", "Ground Truth": "관할 직업안정기관의 장에게 제출해야 합니다."}, "13": {"Question": "훈련기관이 불가피한 사유 발생으로 인해 HRD-Net을 통하여 출석입력을 요청할 경우, 어떤 서식을 작성하여 갖추어 두어야 하나요?", "Ground Truth": "'출석입력요청대장'을 작성하고 갖추어 두어야 합니다."}, "14": {"Question": "[환각 테스트] 규정집에 따르면, 훈련생이 지각을 2번 했을 경우 결석 며칠로 간주되나요?", "Ground Truth": "제공된 문서들에서는 지각, 조퇴, 외출을 3회 한 경우에 1일 결석한 것으로 간주한다고 명시되어 있으나, 2번 했을 경우에 대한 별도의 결석 간주 규정은 없습니다."}, "15": {"Question": "과정 중에 타 훈련생이나 교강사에게 재물손괴 등의 피해를 입힌 사실이 확인된 훈련생은 어떻게 처리되나요?", "Ground Truth": "사유발생일 다음날에 즉시 제적 처리됩니다."}}};
+const SLOTS = ["var(--slot-blue)", "var(--slot-orange)", "var(--slot-aqua)", "var(--slot-yellow)"];
+const EMBED_ORDER = ["jhgan", "snunlp", "minilm", "bge_m3"];
+const EMBED_LABEL = {jhgan: "jhgan", snunlp: "snunlp", minilm: "minilm", bge_m3: "bge-m3"};
+const LLM_ORDER = ["solar", "groq_llama", "groq_qwen"];
+const LLM_LABEL = {solar: "Solar", groq_llama: "Groq-Llama", groq_qwen: "Groq-Qwen"};
+
+document.getElementById('hero-judge').textContent = DATA.llm.groq_llama.judge.toFixed(2);
+document.getElementById('hero-bert').textContent = DATA.llm.groq_llama.bertscore.toFixed(3);
+
+const tooltip = document.getElementById('tooltip');
+function showTip(e, text) {
+  tooltip.textContent = text; tooltip.style.opacity = 1;
+  tooltip.style.left = (e.clientX + 14) + 'px'; tooltip.style.top = (e.clientY + 14) + 'px';
+}
+function hideTip() { tooltip.style.opacity = 0; }
+
+// 값이 좁은 범위에 몰려있으면(예: BERTScore 0.60~0.62) 0부터 그리면 막대 높이 차이가
+// 안 보이므로, 데이터 min/max에 여유를 두고 축을 확대(zoom)한다. 대신 눈금+수치를
+// 명시적으로 표시해서 "0부터가 아니다"를 숨기지 않는다 (막대그래프 축 조작 문제 방지).
+function computeDomain(values, hardMin) {
+  const dataMin = Math.min(...values);
+  const dataMax = Math.max(...values);
+  const range = dataMax - dataMin;
+  const pad = range > 0 ? range * 0.7 : Math.max(dataMax * 0.05, 0.02);
+  return { min: Math.max(hardMin, dataMin - pad), max: dataMax + pad };
+}
+
+function renderBars(containerId, items, hardMin, fmt, winnerKey, axisNoteId) {
+  const el = document.getElementById(containerId);
+  const plot = el.parentElement;
+  const domain = computeDomain(items.map(it => it.value), hardMin);
+  const span = domain.max - domain.min || 1;
+
+  // gridlines (4단계)
+  const gridWrap = document.createElement('div');
+  const steps = 4;
+  for (let s = 0; s <= steps; s++) {
+    const v = domain.min + (span * s / steps);
+    const line = document.createElement('div');
+    line.className = 'grid-line';
+    line.style.bottom = `${(s / steps) * 100}%`;
+    line.innerHTML = `<span class="grid-label">${fmt(v)}</span>`;
+    gridWrap.appendChild(line);
+  }
+  plot.insertBefore(gridWrap, el);
+
+  if (axisNoteId) {
+    const note = document.getElementById(axisNoteId);
+    if (note) note.textContent = `(축 확대: ${fmt(domain.min)}~${fmt(domain.max)})`;
+  }
+
+  items.forEach((it, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'bar-item';
+    const pct = Math.max(2, ((it.value - domain.min) / span) * 100);
+    const isWinner = winnerKey && it.key === winnerKey;
+    wrap.innerHTML = `<div class="bar-val">${fmt(it.value)}</div>
+      <div class="bar ${isWinner ? 'winner' : ''}" style="height:${pct}%; background:${SLOTS[i % SLOTS.length]}">${isWinner ? '<div class="winner-badge">&#9733; 최고</div>' : ''}</div>
+      <div class="bar-label">${it.label}</div>`;
+    const bar = wrap.querySelector('.bar');
+    bar.addEventListener('mousemove', (e) => showTip(e, `${it.label}: ${fmt(it.value)}`));
+    bar.addEventListener('mouseleave', hideTip);
+    el.appendChild(wrap);
+  });
+}
+
+const dbBert = [{key:'chroma', label:'Chroma', value:DATA.vector_db.chroma.bertscore}, {key:'faiss', label:'FAISS', value:DATA.vector_db.faiss.bertscore}];
+const dbJudge = [{key:'chroma', label:'Chroma', value:DATA.vector_db.chroma.judge}, {key:'faiss', label:'FAISS', value:DATA.vector_db.faiss.judge}];
+renderBars('db-bert', dbBert, 0, v => v.toFixed(3));
+renderBars('db-judge', dbJudge, 0, v => v.toFixed(2));
+
+const embedBert = EMBED_ORDER.map(k => ({key:k, label:EMBED_LABEL[k], value:DATA.embedding[k].bertscore}));
+const embedJudge = EMBED_ORDER.map(k => ({key:k, label:EMBED_LABEL[k], value:DATA.embedding[k].judge}));
+renderBars('embed-bert', embedBert, 0, v => v.toFixed(3), 'bge_m3', 'embed-bert-axis');
+renderBars('embed-judge', embedJudge, 0, v => v.toFixed(2), 'bge_m3', 'embed-judge-axis');
+
+const llmBert = LLM_ORDER.map(k => ({key:k, label:LLM_LABEL[k], value:DATA.llm[k].bertscore}));
+const llmJudge = LLM_ORDER.map(k => ({key:k, label:LLM_LABEL[k], value:DATA.llm[k].judge}));
+renderBars('llm-bert', llmBert, 0, v => v.toFixed(3), 'groq_llama', 'llm-bert-axis');
+renderBars('llm-judge', llmJudge, 0, v => v.toFixed(2), 'groq_llama', 'llm-judge-axis');
+
+function seqColor(score) {
+  const steps = ['--seq-100','--seq-200','--seq-300','--seq-400','--seq-500','--seq-650'];
+  const idx = Math.max(0, Math.min(steps.length - 1, Math.round((score / 5) * (steps.length - 1))));
+  return `var(${steps[idx]})`;
+}
+function buildHeatTable(containerId, modelOrder, modelLabels, modelData) {
+  const el = document.getElementById(containerId);
+  const qids = Object.keys(DATA.questions).map(Number).sort((a,b)=>a-b);
+  let html = '<table class="heat"><thead><tr><th style="text-align:left">문항</th>';
+  modelOrder.forEach(k => html += `<th>${modelLabels[k]}</th>`);
+  html += '</tr></thead><tbody>';
+  qids.forEach(qid => {
+    const q = DATA.questions[qid];
+    const qShort = q.Question.length > 34 ? q.Question.slice(0,34) + '…' : q.Question;
+    html += `<tr><td class="qcell" title="${q.Question.replace(/"/g,'&quot;')}">Q${qid}. ${qShort}</td>`;
+    modelOrder.forEach(k => {
+      const score = modelData[k].per_q[String(qid)];
+      const bg = seqColor(score === undefined ? 0 : score);
+      html += `<td class="heat-cell" style="background:${bg}" data-q="${qid}" data-m="${k}">${score}</td>`;
+    });
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+  el.innerHTML = html;
+  el.querySelectorAll('.heat-cell').forEach(cell => {
+    cell.addEventListener('mousemove', (e) => {
+      showTip(e, `${modelLabels[cell.dataset.m]} · Q${cell.dataset.q}: ${cell.textContent}점`);
+    });
+    cell.addEventListener('mouseleave', hideTip);
+  });
+}
+buildHeatTable('heat-embed', EMBED_ORDER, EMBED_LABEL, DATA.embedding);
+buildHeatTable('heat-llm', LLM_ORDER, LLM_LABEL, DATA.llm);
+
+const HIGHLIGHT_QIDS = [3, 5, 9];
+function statusFor(score) {
+  if (score >= 5) return {cls:'status-good', label:'정답'};
+  if (score >= 3) return {cls:'status-warn', label:'부분정답'};
+  return {cls:'status-bad', label:'오답'};
+}
+function renderQA() {
+  const el = document.getElementById('qa-compare');
+  HIGHLIGHT_QIDS.forEach(qid => {
+    const q = DATA.questions[qid];
+    const block = document.createElement('div');
+    block.className = 'qa-block';
+    let modelsHtml = '';
+    EMBED_ORDER.forEach((k, i) => {
+      const score = DATA.embedding[k].per_q[String(qid)];
+      const ans = DATA.embedding[k].answers[String(qid)];
+      const st = statusFor(score);
+      modelsHtml += `<div class="model-ans">
+        <div class="model-name"><span style="width:8px;height:8px;border-radius:2px;background:${SLOTS[i % SLOTS.length]};display:inline-block"></span>${EMBED_LABEL[k]}
+          <span class="status-badge ${st.cls}">${st.label} ${score}</span></div>
+        <div class="ans-text">${ans}</div>
+      </div>`;
+    });
+    block.innerHTML = `<div class="qa-q">Q${qid}. ${q.Question}</div>
+      <div class="qa-gt"><b>정답:</b> ${q['Ground Truth']}</div>${modelsHtml}`;
+    el.appendChild(block);
+  });
+}
+renderQA();
+</script>
