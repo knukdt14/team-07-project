@@ -65,10 +65,10 @@ USE_RAGAS = False
 # 계산할 Ragas 지표: 리스트에 넣었다 뺐다 하면 됨 (RAGAS_METRIC_FACTORIES에 등록된 이름 기준)
 RAGAS_METRICS_TO_USE = [
     "faithfulness",
-    "answer_relevancy",
-    "context_precision",
+    # "answer_relevancy",
+    # "context_precision",
     "context_recall",
-    "factual_correctness",
+    # "factual_correctness",
 ]
 
 if USE_RAGAS:
@@ -96,8 +96,9 @@ if USE_RAGAS:
 
 # 비교할 질문셋을 바꾸고 싶으면 이 경로만 바꿔서 두 번 실행하면 됨
 # (예: "eval/questions.csv" <-> "eval/questions30.csv")
-QUESTIONS_PATH = "eval/questions.csv"
-RESULTS_DIR = "eval"
+# questions50.csv: 50문항으로 확장한 최종모델 검증셋 (Ragas 포함, eval/questions50/에 저장)
+QUESTIONS_PATH = "eval/questions30.csv"
+RESULTS_DIR = "eval/questions30"
 TOP_K = 5
 
 # 문항 하나 처리(RAG 호출 + judge 호출)할 때마다 이 만큼 쉼. Solar 무료 티어 요청 한도(429)를
@@ -121,21 +122,17 @@ LIMIT_QUESTIONS: Optional[int] = None
 # 가능한 값: "solar", "gemini", "groq_llama", "groq_qwen", "hf_open"
 # ---------------------------------------------------------------------------
 LLM_KEYS_TO_COMPARE = [
-    "solar",
+    # "solar",
     # "gemini",
-    # "groq_llama",  # 무료 쿼터 소진으로 이번 검증에서 제외
-    # "groq_qwen",   # 무료 쿼터 소진으로 이번 검증에서 제외
+    "groq_llama",  # 최종 채택 LLM만 검증
+    # "groq_qwen",
     # "hf_open",  # 무료 크레딧 소진 시 주석 처리
 ]
 
-# 비교할 임베딩모델 x 벡터DB 조합. 벡터DB는 faiss로 고정(오늘 실험으로 chroma와 차이
-# 없음을 확인함), 임베딩모델 4개(jhgan/snunlp: 한국어 특화 baseline, minilm: 다국어
-# 경량, bge_m3: 다국어 대형/최신)를 비교
+# 비교할 임베딩모델 x 벡터DB 조합. 임베딩모델 비교에서 bge_m3가 압도적이었으므로
+# (15/15 만점, 다른 모델이 전부 놓친 문항까지 해결) LLM 비교는 bge_m3로 고정하고 진행
 RETRIEVAL_CONFIGS = [
-    {"vector_backend": "faiss", "embed_key": "jhgan"},
-    {"vector_backend": "faiss", "embed_key": "snunlp"},
-    {"vector_backend": "faiss", "embed_key": "minilm"},
-    {"vector_backend": "faiss", "embed_key": "bge_m3"},
+    {"vector_backend": "faiss", "embed_key": "bge_m3"},  # 최종 채택 조합만 검증
 ]
 
 # 비교할 프롬프트 톤: rag_chain.PROMPT_STYLES에 등록된 이름 기준.
